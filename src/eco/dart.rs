@@ -646,8 +646,14 @@ sdks:
         fs::write(fp, content).unwrap();
     }
 
+    /// A `file:` URI as pub writes it: forward slashes, and `file:///C:/…` for a Windows drive.
     fn uri(p: &Path) -> String {
-        format!("file://{}", p.display())
+        let s = p.display().to_string().replace('\\', "/");
+        if s.starts_with('/') {
+            format!("file://{s}")
+        } else {
+            format!("file:///{s}")
+        }
     }
 
     #[test]

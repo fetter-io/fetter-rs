@@ -440,13 +440,22 @@ fn deps_json_files(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// The solution's legacy `packages` folder for a `packages.config` project: the nearest `packages` directory in the project directory or its ancestors.
+/// The solution's legacy `packages` folder for a `packages.config` project: the nearest `packages` directory in the project directory or its ancestors that holds one of the project's packages (`<Id>.<Version>`). An unrelated `packages` directory is not taken, such as Windows' `%LOCALAPPDATA%\Packages` (store apps) on a case-insensitive filesystem.
 fn packages_folder(project: &Path) -> Option<PathBuf> {
+    let content = fs::read_to_string(project.join(PACKAGES_CONFIG)).ok()?;
+    let entries: Vec<String> = packages_from_config(&content)
+        .iter()
+        .map(|p| format!("{}.{}", p.name, p.version))
+        .collect();
     project
         .ancestors()
         .take(PACKAGES_DIR_DEPTH + 1)
         .map(|a| a.join(PACKAGES_DIR))
-        .find(|p| p.is_dir() && !is_global_packages(p))
+        .find(|p| {
+            p.is_dir()
+                && !is_global_packages(p)
+                && entries.iter().any(|e| p.join(e).is_dir())
+        })
 }
 
 /// True if `dir` is a project with something to read: a restore, a lockfile, or a `packages.config`.
@@ -896,7 +905,14 @@ mod tests {
 
         // restored: the assets file is installed, and listed first
         let pkgs = dir.path().join("nuget-packages");
-        let assets = ASSETS.replace("PACKAGES/", &format!("{}/", pkgs.display()));
+        // a JSON string of the folder (escaped, for Windows paths), with a trailing separator as NuGet writes it
+        let folder = serde_json::to_string(&format!(
+            "{}{}",
+            pkgs.display(),
+            std::path::MAIN_SEPARATOR
+        ))
+        .unwrap();
+        let assets = ASSETS.replace("\"PACKAGES/\"", &folder);
         write(&proj.join(OBJ).join(PROJECT_ASSETS), &assets);
         write(
             &pkgs.join("newtonsoft.json/12.0.3/lib/Newtonsoft.Json.dll"),
@@ -940,7 +956,12 @@ mod tests {
         let config = ScanConfig::new(false, false);
         let o = origin(proj.clone());
 
-        // not yet restored: only the lockfile
+        // not yet restored: only the lockfile; an unrelated `packages` directory above is not the solution's folder
+        write(
+            &dir.path()
+                .join("packages/Microsoft.WindowsStore_8wekyb3d8bbwe/x"),
+            "",
+        );
         let sites = NuGetScanner.origin_to_sites(&o, &config, FlagLog(false));
         assert_eq!(sites.len(), 1);
         assert_eq!(sites[0].kind, SiteKind::Lockfile);
