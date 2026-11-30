@@ -154,7 +154,8 @@ impl Purl {
             ty.as_str(),
             "golang" | "composer" | "swift" | "vscode-extension" | "github"
         );
-        let ns_prohibited = matches!(ty.as_str(), "pypi" | "cargo" | "gem");
+        let ns_prohibited =
+            matches!(ty.as_str(), "pypi" | "cargo" | "gem" | "nuget" | "pub");
         if ns_required && namespace.is_none() {
             return Err(format!("a namespace is required for {ty} purls"));
         }
@@ -163,7 +164,7 @@ impl Purl {
         }
         match ty.as_str() {
             "pypi" => name = pypi_name(&name),
-            "composer" | "vscode-extension" | "github" => {
+            "composer" | "vscode-extension" | "github" | "pub" | "hex" => {
                 name = name.to_lowercase();
                 namespace = namespace.map(|n| n.to_lowercase());
             }
@@ -304,6 +305,9 @@ pub fn purl_type(eco: Ecosystem) -> &'static str {
         Ecosystem::Chromium => "chrome-extension",
         // no purl type is registered for Firefox add-ons
         Ecosystem::Firefox => "",
+        Ecosystem::NuGet => "nuget",
+        Ecosystem::Pub => "pub",
+        Ecosystem::Hex => "hex",
     }
 }
 
@@ -345,6 +349,17 @@ pub fn package_purl(p: &Package) -> Option<Purl> {
             Purl::new("chrome-extension", None, &p.key, v, none(), None).ok()
         }
         Ecosystem::Firefox => None,
+        Ecosystem::NuGet => Purl::new("nuget", None, &p.name, v, none(), None).ok(),
+        Ecosystem::Pub => Purl::new("pub", None, &p.name, v, none(), None).ok(),
+        Ecosystem::Hex => {
+            // a private organization's package (from `repo.hex.pm/repos/<org>`) has the organization as its namespace
+            let org = p
+                .direct_url
+                .as_ref()
+                .filter(|d| d.vcs_info.is_none())
+                .and_then(|d| d.url.strip_prefix("https://repo.hex.pm/repos/"));
+            Purl::new("hex", org, &p.name, v, none(), None).ok()
+        }
         Ecosystem::PreCommit => {
             let owner_repo = p.name.strip_prefix("github.com/")?;
             let (ns, n) = split_last(owner_repo);
@@ -431,6 +446,10 @@ pub fn purl_targets(purl: &Purl) -> Vec<(Ecosystem, String, Option<String>)> {
         "gem" => vec![(Ecosystem::Ruby, purl.name.clone(), v)],
         "composer" => vec![(Ecosystem::Php, path(), v)],
         "swift" => vec![(Ecosystem::Swift, path(), v)],
+        "nuget" => vec![(Ecosystem::NuGet, purl.name.clone(), v)],
+        "pub" => vec![(Ecosystem::Pub, purl.name.clone(), v)],
+        // an organization is not part of a Hex package's name
+        "hex" => vec![(Ecosystem::Hex, purl.name.clone(), v)],
         "chrome-extension" => vec![(Ecosystem::Chromium, purl.name.to_lowercase(), v)],
         "vscode-extension" => match &purl.namespace {
             Some(ns) => vec![(Ecosystem::VsCode, format!("{ns}.{}", purl.name), v)],
@@ -444,12 +463,13 @@ pub fn purl_targets(purl: &Purl) -> Vec<(Ecosystem, String, Option<String>)> {
     }
 }
 
-/// A requirement naming exactly `version` in an ecosystem's allow-list syntax (`=1.0.0` for Cargo, where a bare version is a caret requirement; `name==1.0.0` for Python), or any version if none.
+/// A requirement naming exactly `version` in an ecosystem's allow-list syntax (`=1.0.0` for Cargo, where a bare version is a caret requirement; `[1.0.0]` for NuGet, where a bare version is a minimum; `name==1.0.0` for Python), or any version if none.
 pub fn exact_requirement(eco: Ecosystem, name: &str, version: Option<&str>) -> String {
     match (eco, version) {
         (Ecosystem::Python, Some(v)) => format!("{name}=={v}"),
         (Ecosystem::Python, None) => name.to_string(),
         (Ecosystem::Cargo, Some(v)) => format!("={v}"),
+        (Ecosystem::NuGet, Some(v)) => format!("[{v}]"),
         (Ecosystem::Ruby, None) => ">= 0".to_string(),
         (_, Some(v)) => v.to_string(),
         (_, None) => "*".to_string(),
@@ -569,7 +589,7 @@ mod tests {
     use crate::version_spec::VersionSpec;
     use serde_json::Value;
 
-    const FIXTURES: [(&str, &str); 10] = [
+    const FIXTURES: [(&str, &str); 13] = [
         (
             "specification",
             include_str!("../tests/fixtures/purl-spec/specification-test.json"),
@@ -609,6 +629,18 @@ mod tests {
         (
             "github",
             include_str!("../tests/fixtures/purl-spec/github-test.json"),
+        ),
+        (
+            "nuget",
+            include_str!("../tests/fixtures/purl-spec/nuget-test.json"),
+        ),
+        (
+            "pub",
+            include_str!("../tests/fixtures/purl-spec/pub-test.json"),
+        ),
+        (
+            "hex",
+            include_str!("../tests/fixtures/purl-spec/hex-test.json"),
         ),
     ];
 
@@ -750,7 +782,7 @@ mod tests {
                 run += 1;
             }
         }
-        assert_eq!(run, 139);
+        assert_eq!(run, 164);
     }
 
     fn pkg(eco: Ecosystem, name: &str, v: &str) -> Package {
@@ -808,6 +840,12 @@ mod tests {
                 pkg(Ecosystem::PreCommit, "github.com/psf/black", "24.1.0"),
                 "pkg:github/psf/black@24.1.0",
             ),
+            (
+                pkg(Ecosystem::NuGet, "Newtonsoft.Json", "13.0.1"),
+                "pkg:nuget/Newtonsoft.Json@13.0.1",
+            ),
+            (pkg(Ecosystem::Pub, "http", "1.2.0"), "pkg:pub/http@1.2.0"),
+            (pkg(Ecosystem::Hex, "plug", "1.14.0"), "pkg:hex/plug@1.14.0"),
         ];
         for (p, expected) in &cases {
             let purl = package_purl(p).unwrap_or_else(|| panic!("{p:?}"));
@@ -847,6 +885,27 @@ mod tests {
             "1.0.0"
         );
         assert_eq!(exact_requirement(Ecosystem::Npm, "x", None), "*");
+        // a bare NuGet version is a minimum
+        assert_eq!(
+            exact_requirement(Ecosystem::NuGet, "x", Some("1.0.0")),
+            "[1.0.0]"
+        );
+        // `*` is any version in every ecosystem's allow-list syntax
+        for eco in [Ecosystem::NuGet, Ecosystem::Pub, Ecosystem::Hex] {
+            let req = exact_requirement(eco, "x", None);
+            let e = crate::allow_list::ReqEntry::new(eco, "x", vec![req]).unwrap();
+            assert!(e.matches(&pkg(eco, "x", "0.0.1")));
+        }
+        // a Hex package of a private organization has it as its namespace
+        let mut p = pkg(Ecosystem::Hex, "secret", "1.0.0");
+        p.direct_url = Some(crate::package_durl::DirectURL {
+            url: "https://repo.hex.pm/repos/acme".to_string(),
+            vcs_info: None,
+        });
+        assert_eq!(
+            package_purl(&p).unwrap().to_string(),
+            "pkg:hex/acme/secret@1.0.0"
+        );
         assert_eq!(exact_requirement(Ecosystem::Ruby, "x", None), ">= 0");
     }
 

@@ -37,11 +37,18 @@ pub enum Ecosystem {
     Chromium,
     /// Firefox-family browser extensions (Firefox, LibreWolf, Waterfox, Zen, ...).
     Firefox,
+    /// .NET packages from nuget.org.
+    #[value(name = "nuget")]
+    NuGet,
+    /// Dart and Flutter packages from pub.dev.
+    Pub,
+    /// Elixir and Erlang packages from hex.pm.
+    Hex,
 }
 
 impl Ecosystem {
     /// All ecosystems, in canonical order.
-    pub const ALL: [Ecosystem; 12] = [
+    pub const ALL: [Ecosystem; 15] = [
         Ecosystem::Python,
         Ecosystem::Npm,
         Ecosystem::Cargo,
@@ -54,6 +61,9 @@ impl Ecosystem {
         Ecosystem::Swift,
         Ecosystem::Chromium,
         Ecosystem::Firefox,
+        Ecosystem::NuGet,
+        Ecosystem::Pub,
+        Ecosystem::Hex,
     ];
 
     /// The name used on the command line and in serialized output.
@@ -71,6 +81,9 @@ impl Ecosystem {
             Ecosystem::Swift => "swift",
             Ecosystem::Chromium => "chromium",
             Ecosystem::Firefox => "firefox",
+            Ecosystem::NuGet => "nuget",
+            Ecosystem::Pub => "pub",
+            Ecosystem::Hex => "hex",
         }
     }
 
@@ -95,6 +108,9 @@ impl Ecosystem {
             Ecosystem::Swift => "SwiftURL",
             // not in OSV
             Ecosystem::Chromium | Ecosystem::Firefox => "",
+            Ecosystem::NuGet => "NuGet",
+            Ecosystem::Pub => "Pub",
+            Ecosystem::Hex => "Hex",
         }
     }
 
@@ -125,9 +141,13 @@ impl Ecosystem {
             | Ecosystem::Swift
             // Chromium ids are case-insensitive; Firefox ids (emails, GUIDs) are compared case-insensitively
             | Ecosystem::Chromium
-            | Ecosystem::Firefox => name.to_lowercase(),
-            // module paths and gem names are case-sensitive
-            Ecosystem::Go | Ecosystem::Ruby => name.to_string(),
+            | Ecosystem::Firefox
+            // NuGet ids are case-insensitive (as is OSV for NuGet)
+            | Ecosystem::NuGet => name.to_lowercase(),
+            // module paths and gem names are case-sensitive; Pub and Hex names are lowercase by rule, and OSV matches Hex names case-sensitively
+            Ecosystem::Go | Ecosystem::Ruby | Ecosystem::Pub | Ecosystem::Hex => {
+                name.to_string()
+            }
         }
     }
 }
@@ -147,6 +167,19 @@ mod tests {
     fn test_osv_name_a() {
         assert_eq!(Ecosystem::Python.osv_name(), "PyPI");
         assert_eq!(Ecosystem::VsCode.osv_name(), "VSCode");
+        assert_eq!(Ecosystem::NuGet.osv_name(), "NuGet");
+        assert_eq!(Ecosystem::Pub.osv_name(), "Pub");
+        assert_eq!(Ecosystem::Hex.osv_name(), "Hex");
+        // the CLI and serialized name of NuGet is `nuget`, not clap's default `nu-get`
+        use clap::ValueEnum;
+        assert_eq!(
+            Ecosystem::NuGet.to_possible_value().unwrap().get_name(),
+            "nuget"
+        );
+        assert_eq!(
+            serde_json::to_string(&Ecosystem::NuGet).unwrap(),
+            "\"nuget\""
+        );
     }
 
     #[test]
@@ -158,6 +191,11 @@ mod tests {
             Ecosystem::Gha.name_to_key("Actions/Checkout"),
             "actions/checkout"
         );
+        assert_eq!(
+            Ecosystem::NuGet.name_to_key("Newtonsoft.Json"),
+            "newtonsoft.json"
+        );
+        assert_eq!(Ecosystem::Hex.name_to_key("plug"), "plug");
     }
 
     #[test]

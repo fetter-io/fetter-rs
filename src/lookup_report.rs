@@ -67,7 +67,7 @@ pub(crate) fn split_name_requirement(arg: &str) -> (&str, Option<&str>) {
     }
 }
 
-/// The exact version a requirement names, if it names exactly one: a bare version (npm, VS Code, Go, Ruby), `=version` (Cargo, Ruby), a single ref (GitHub Actions), or a VERS range of one version.
+/// The exact version a requirement names, if it names exactly one: a bare version (npm, VS Code, Go, Ruby, Pub, Hex), `=version` (Cargo, Ruby), `== version` (Hex), `[version]` (NuGet), a single ref (GitHub Actions), or a VERS range of one version.
 fn exact_version(eco: Ecosystem, spec: &str) -> Option<String> {
     let s = spec.trim();
     if s.starts_with("vers:") {
@@ -104,6 +104,15 @@ fn exact_version(eco: Ecosystem, spec: &str) -> Option<String> {
         Ecosystem::Ruby => GemRequirement::parse(s)
             .ok()
             .and_then(|r| r.exact().map(|v| v.to_string())),
+        Ecosystem::NuGet => crate::eco::nuget::NuGetRange::parse(s)
+            .ok()
+            .and_then(|r| r.exact().map(str::to_string)),
+        Ecosystem::Pub => crate::eco::dart::PubReq::parse(s)
+            .ok()
+            .and_then(|r| r.exact()),
+        Ecosystem::Hex => crate::eco::hex::HexReq::parse(s)
+            .ok()
+            .and_then(|r| r.exact()),
         Ecosystem::Python => None,
     }
 }
@@ -131,13 +140,17 @@ fn requirement_to_packages(
                 | Ecosystem::Go
                 | Ecosystem::Ruby
                 | Ecosystem::Php
+                | Ecosystem::NuGet
+                | Ecosystem::Pub
+                | Ecosystem::Hex
         ) {
-            // Packagist names are canonically lowercase (OSV's are case-sensitive)
-            let canonical = if eco == Ecosystem::Php {
-                name.to_lowercase()
-            } else {
-                name.to_string()
-            };
+            // Packagist, Pub and Hex names are lowercase (OSV's are case-sensitive); NuGet ids are compared case-insensitively
+            let canonical =
+                if matches!(eco, Ecosystem::Php | Ecosystem::Pub | Ecosystem::Hex) {
+                    name.to_lowercase()
+                } else {
+                    name.to_string()
+                };
             return Ok(vec![Package::new(
                 eco,
                 &canonical,
@@ -676,6 +689,30 @@ mod tests {
             ("actions/checkout", Some("v4"))
         );
         assert_eq!(split_name_requirement(""), ("", None));
+    }
+
+    #[test]
+    fn test_exact_version_nuget_pub_hex_a() {
+        assert_eq!(
+            exact_version(Ecosystem::NuGet, "[12.0.3]"),
+            Some("12.0.3".to_string())
+        );
+        // a bare NuGet version is a minimum
+        assert_eq!(exact_version(Ecosystem::NuGet, "12.0.3"), None);
+        assert_eq!(
+            exact_version(Ecosystem::Pub, "0.13.2"),
+            Some("0.13.2".to_string())
+        );
+        assert_eq!(exact_version(Ecosystem::Pub, "^0.13.2"), None);
+        assert_eq!(
+            exact_version(Ecosystem::Hex, "== 1.3.0"),
+            Some("1.3.0".to_string())
+        );
+        assert_eq!(
+            exact_version(Ecosystem::Hex, "1.3.0"),
+            Some("1.3.0".to_string())
+        );
+        assert_eq!(exact_version(Ecosystem::Hex, "~> 1.3"), None);
     }
 
     #[test]

@@ -1871,7 +1871,7 @@ content-hash = "f05bd817b200790c9d7fdfecc11143473da90202f39a4a185ba66e28b04e079a
         let json = serde_json::to_string(&sfs).unwrap();
         assert_eq!(
             json,
-            r#"{"paths":["/usr/bin/python3","/usr/lib/python3/site-packages"],"origins":[{"ecosystem":"python","path":0}],"sites":[{"ecosystem":"python","kind":"installed","path":1}],"origin_sites":[{"origin":0,"sites":[0]}],"packages":[{"package":{"ecosystem":"python","name":"flask","key":"flask","version":"1.1.3","direct_url":null,"purl":"pkg:pypi/flask@1.1.3"},"sites":[0]},{"package":{"ecosystem":"python","name":"numpy","key":"numpy","version":"1.19.3","direct_url":null,"purl":"pkg:pypi/numpy@1.19.3"},"sites":[0]},{"package":{"ecosystem":"python","name":"static-frame","key":"static_frame","version":"2.13.0","direct_url":null,"purl":"pkg:pypi/static-frame@2.13.0"},"sites":[0]}],"config":{"force_usite":false,"all_users":false,"ecosystems":["python","npm","cargo","gha","vscode","go","ruby","php","precommit","swift","chromium","firefox"],"roots":[],"sites":"primary"},"origins_hash":"82056955dd92b4535926ab12c2947af54ef299bd2f18e7fb7b1a03e917eec33a"}"#
+            r#"{"paths":["/usr/bin/python3","/usr/lib/python3/site-packages"],"origins":[{"ecosystem":"python","path":0}],"sites":[{"ecosystem":"python","kind":"installed","path":1}],"origin_sites":[{"origin":0,"sites":[0]}],"packages":[{"package":{"ecosystem":"python","name":"flask","key":"flask","version":"1.1.3","direct_url":null,"purl":"pkg:pypi/flask@1.1.3"},"sites":[0]},{"package":{"ecosystem":"python","name":"numpy","key":"numpy","version":"1.19.3","direct_url":null,"purl":"pkg:pypi/numpy@1.19.3"},"sites":[0]},{"package":{"ecosystem":"python","name":"static-frame","key":"static_frame","version":"2.13.0","direct_url":null,"purl":"pkg:pypi/static-frame@2.13.0"},"sites":[0]}],"config":{"force_usite":false,"all_users":false,"ecosystems":["python","npm","cargo","gha","vscode","go","ruby","php","precommit","swift","chromium","firefox","nuget","pub","hex"],"roots":[],"sites":"primary"},"origins_hash":"e5b0eec10c389f09020e67eff3117f9873358ba5d2e94048e517e9c4d77fe3f0"}"#
         );
 
         let sfsd: ScanFS = serde_json::from_str(&json).unwrap();
@@ -1918,7 +1918,7 @@ content-hash = "f05bd817b200790c9d7fdfecc11143473da90202f39a4a185ba66e28b04e079a
         );
 
         let json = serde_json::to_string(&sfs).unwrap();
-        let expected_json = r#"{"paths":["/opt/venv/bin/python","/usr/bin/python3","/opt/venv/lib/python3.9/site-packages","/usr/lib/python3/site-packages"],"origins":[{"ecosystem":"python","path":0},{"ecosystem":"python","path":1}],"sites":[{"ecosystem":"python","kind":"installed","path":2},{"ecosystem":"python","kind":"installed","path":3}],"origin_sites":[{"origin":0,"sites":[0,1]},{"origin":1,"sites":[1]}],"packages":[{"package":{"ecosystem":"python","name":"flask","key":"flask","version":"2.0.1","direct_url":null,"purl":"pkg:pypi/flask@2.0.1"},"sites":[1]},{"package":{"ecosystem":"python","name":"numpy","key":"numpy","version":"1.21.0","direct_url":null,"purl":"pkg:pypi/numpy@1.21.0"},"sites":[0,1]},{"package":{"ecosystem":"python","name":"pandas","key":"pandas","version":"1.3.0","direct_url":null,"purl":"pkg:pypi/pandas@1.3.0"},"sites":[0]},{"package":{"ecosystem":"python","name":"requests","key":"requests","version":"2.25.1","direct_url":null,"purl":"pkg:pypi/requests@2.25.1"},"sites":[0]}],"config":{"force_usite":false,"all_users":false,"ecosystems":["python","npm","cargo","gha","vscode","go","ruby","php","precommit","swift","chromium","firefox"],"roots":[],"sites":"primary"},"origins_hash":"hash"}"#;
+        let expected_json = r#"{"paths":["/opt/venv/bin/python","/usr/bin/python3","/opt/venv/lib/python3.9/site-packages","/usr/lib/python3/site-packages"],"origins":[{"ecosystem":"python","path":0},{"ecosystem":"python","path":1}],"sites":[{"ecosystem":"python","kind":"installed","path":2},{"ecosystem":"python","kind":"installed","path":3}],"origin_sites":[{"origin":0,"sites":[0,1]},{"origin":1,"sites":[1]}],"packages":[{"package":{"ecosystem":"python","name":"flask","key":"flask","version":"2.0.1","direct_url":null,"purl":"pkg:pypi/flask@2.0.1"},"sites":[1]},{"package":{"ecosystem":"python","name":"numpy","key":"numpy","version":"1.21.0","direct_url":null,"purl":"pkg:pypi/numpy@1.21.0"},"sites":[0,1]},{"package":{"ecosystem":"python","name":"pandas","key":"pandas","version":"1.3.0","direct_url":null,"purl":"pkg:pypi/pandas@1.3.0"},"sites":[0]},{"package":{"ecosystem":"python","name":"requests","key":"requests","version":"2.25.1","direct_url":null,"purl":"pkg:pypi/requests@2.25.1"},"sites":[0]}],"config":{"force_usite":false,"all_users":false,"ecosystems":["python","npm","cargo","gha","vscode","go","ruby","php","precommit","swift","chromium","firefox","nuget","pub","hex"],"roots":[],"sites":"primary"},"origins_hash":"hash"}"#;
         assert_eq!(json, expected_json);
 
         let sfsd: ScanFS = serde_json::from_str(&json).unwrap();
@@ -1952,7 +1952,7 @@ content-hash = "f05bd817b200790c9d7fdfecc11143473da90202f39a4a185ba66e28b04e079a
         let sfs = ScanFS::from_exe_site_packages(exe, site, packages.clone()).unwrap();
         assert_eq!(
             sfs.origins_hash,
-            "82056955dd92b4535926ab12c2947af54ef299bd2f18e7fb7b1a03e917eec33a"
+            "e5b0eec10c389f09020e67eff3117f9873358ba5d2e94048e517e9c4d77fe3f0"
         );
     }
 
@@ -1968,7 +1968,7 @@ content-hash = "f05bd817b200790c9d7fdfecc11143473da90202f39a4a185ba66e28b04e079a
         let sfs = ScanFS::from_exe_site_packages(exe, site, packages.clone()).unwrap();
         assert_eq!(
             sfs.origins_hash,
-            "bd0f20b505954fca911c8d45b3d08546252ffd5583d8c625c1a098edf2bc8c5d"
+            "8f64b39b66c66a229ca5d508566656bfa5a271728d1b0ef15fb2857599401de1"
         );
     }
 

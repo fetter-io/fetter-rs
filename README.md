@@ -12,16 +12,16 @@
 
 ## System-wide Package Discovery, Validation, and Allow-Listing
 
-The `fetter` command-line tool provides comprehensive open-source supply-chain visibility by finding all packages on a system and checking them against allow lists and the Open Source Vulnerabilities (OSV) database. It covers Python environments, npm projects, Rust (Cargo) projects and installed crates, Go modules, Ruby projects and installed gems, PHP (Composer) projects, Swift packages, pre-commit hooks, GitHub Actions workflows, VS Code extensions, and browser extensions (Chromium and Firefox families), all in a single fast, multi-threaded scan.
+The `fetter` command-line tool provides comprehensive open-source supply-chain visibility by finding all packages on a system and checking them against allow lists and the Open Source Vulnerabilities (OSV) database. It covers Python environments, npm projects, Rust (Cargo) projects and installed crates, Go modules, Ruby projects and installed gems, PHP (Composer) projects, Swift packages, .NET (NuGet) projects and applications, Dart and Flutter (Pub) packages, Elixir and Erlang (Hex) projects, pre-commit hooks, GitHub Actions workflows, VS Code extensions, and browser extensions (Chromium and Firefox families), all in a single fast, multi-threaded scan.
 
 As an alternative to `pip-audit` for Python and related tools for different ecosystems, `fetter` can look up vulnerabilities for packages defined in requirements.txt, pyproject.toml, or lock files created by `uv`, `pixi`, `poetry`, `pipenv`, or `pip-tools`, and for packages of every supported ecosystem in a `fetter.toml` allow list. Full vulnerability details, including CVSS scores, are provided.
 
 Additionally, `fetter` can configure a Python virtual environment to validate package alignment before every Python run, enforcing a locked and reproducible development environment.
 
-* 🔎 System Scanning: Finds Python, npm, Cargo, Go, Ruby, PHP, Swift, pre-commit, GitHub Actions, VS Code, and browser extension packages across a system in one pass.
+* 🔎 System Scanning: Finds Python, npm, Cargo, Go, Ruby, PHP, Swift, NuGet, Pub, Hex, pre-commit, GitHub Actions, VS Code, and browser extension packages across a system in one pass.
 * 🛡️ Vulnerability Audit: Scans defined or installed packages of every ecosystem for security vulnerabilities in the OSV database.
 * ⚖️ Package Validation: Checks packages against a cross-ecosystem `fetter.toml` allow list, or Python packages against requirements.txt, pyproject.toml, or lock files created by `uv`, `pixi`, `poetry`, `pipenv`, or `pip-tools`, sourced locally, via URLs, or via `git` repositories.
-* 🪝 Hook Inspection: Reports code that runs without being invoked: Python startup files, npm install scripts, Ruby gems with native extensions or RubyGems plugins, Composer plugins, and VS Code extensions that activate on every editor start.
+* 🪝 Hook Inspection: Reports code that runs without being invoked: Python startup files, npm install scripts, Ruby gems with native extensions or RubyGems plugins, Composer plugins, Dart packages with build hooks, and VS Code extensions that activate on every editor start.
 * 🔒 Locked & Reproducible Environments: Automatically validate Python packages against a lock file before every Python run.
 * ⚙️ CI Integration: Validate and audit with `pre-commit` [hooks](#Using-fetter-with-pre-commit).
 * 🚀 Fast: Multi-threaded Rust implementation.
@@ -71,7 +71,7 @@ $ cargo install fetter
 
 Every command works on all ecosystems unless limited with `-E` / `--ecosystem` (e.g. `-E python` or `-E npm,cargo`). For each ecosystem, `fetter` finds *origins* (the things that use packages) and their *sites* (where those packages are recorded or installed).
 
-By default, each ecosystem reports only its primary source of dependency information: installed packages where the ecosystem installs them (Python, npm, PHP, Ruby, and extensions), the crates compiled in a Cargo project's `target` directory, the packages SwiftPM or Xcode checked out, otherwise the manifest (Go, GitHub Actions, pre-commit). So a project that has a lockfile but was never installed or built (an npm, PHP, Cargo or Swift project, or a Ruby `Gemfile.lock`) is not reported, and neither are locked crates that were not compiled, such as other platforms' dependencies. Use `--sites all` to report every site, including these lockfiles. An origin named with `--origin` (e.g. `fetter --origin path/to/Cargo.lock audit`) reports its primary sites where it has any, and otherwise its lockfile or manifest. Downloaded package sources (`~/.cargo/registry`, `~/.cargo/git`, `~/.rustup`, Go's module cache) are never scanned, for any user.
+By default, each ecosystem reports only its primary source of dependency information: installed packages where the ecosystem installs them (Python, npm, PHP, Ruby, and extensions), the packages a .NET project restored or an application was built with, the packages a Dart project resolved or an Elixir or Erlang project fetched, the crates compiled in a Cargo project's `target` directory, the packages SwiftPM or Xcode checked out, otherwise the manifest (Go, GitHub Actions, pre-commit). So a project that has a lockfile but was never installed or built (an npm, PHP, Cargo, Swift, NuGet, Pub or Hex project, or a Ruby `Gemfile.lock`) is not reported, and neither are locked crates that were not compiled, such as other platforms' dependencies. Use `--sites all` to report every site, including these lockfiles. An origin named with `--origin` (e.g. `fetter --origin path/to/Cargo.lock audit`) reports its primary sites where it has any, and otherwise its lockfile or manifest. Downloaded package sources (`~/.cargo/registry`, `~/.cargo/git`, `~/.rustup`, Go's module cache, NuGet's global packages folder, the pub cache, `~/.hex` and `~/.mix`) are never scanned, for any user.
 
 | Ecosystem (`-E`) | Origin | Site | Packages |
 |---|---|---|---|
@@ -82,6 +82,9 @@ By default, each ecosystem reports only its primary source of dependency informa
 | `ruby` | A project directory with a `Gemfile.lock` (or `gems.locked`), or a gem directory (`~/.gem/ruby/3.3.0`, an rbenv or rvm Ruby's gems, `vendor/bundle/ruby/3.3.0`, system gem directories, RubyInstaller on Windows) | The lockfile; for a gem directory, the directory | Locked gems (`GEM`, `GIT`, and plugin sources; local `PATH` gems are excluded); installed `.gemspec` files, including Ruby's default gems |
 | `php` | A project directory with a `composer.json` and a `composer.lock` or an installed vendor directory; or a vendor directory on its own | The vendor directory (`vendor`, or `config.vendor-dir`), if installed; otherwise `composer.lock` | `composer/installed.json`; `composer.lock` (`packages` and `packages-dev`; path packages are excluded). Branch versions (`dev-main`) are not audited |
 | `swift` | A directory with a `Package.resolved` (a SwiftPM package, or an Xcode project's `xcshareddata/swiftpm`) | SwiftPM's `.build/workspace-state.json` or, for an Xcode project, its `workspace-state.json` in Xcode's DerivedData, if resolved; and the `Package.resolved` | Remote pins and checked-out dependencies, named by repository URL as OSV names them (`github.com/apple/swift-nio`; case-sensitive, as written); local pins are excluded; branch and revision pins are resolved to tags where possible |
+| `nuget` | A project directory (with a `*.csproj`, `*.fsproj`, or other MSBuild `*.*proj`) that was restored or has a lockfile; a `packages.config` project; or an installed application (a directory with `*.deps.json` files, such as a published app or a `dotnet tool`) | `obj/project.assets.json`, if restored; for a `packages.config` project, the solution's `packages` folder, if restored; each `*.deps.json` of an application; and `packages.lock.json` and `packages.config` | Package libraries (project references are excluded), named by id as written (compared case-insensitively). A redirected `obj` directory is not read |
+| `pub` | A package directory with a `pubspec.yaml` and a `pubspec.lock` or a `.dart_tool/package_config.json` | `.dart_tool/package_config.json`, if resolved, and `pubspec.lock` | Hosted and git packages (path and SDK packages, such as `flutter`, are excluded); for a resolution, versions from the pub cache paths it names |
+| `hex` | A Mix project (`mix.exs`) with a `mix.lock` or `deps` directory, or a rebar3 project (`rebar.config`) with a `rebar.lock` or `_build/default/lib` | The fetched dependencies (`deps`, or `_build/default/lib`), if fetched, and the lockfile | Hex packages (from each fetched package's `hex_metadata.config`); git dependencies, versioned by their locked commit, which are not audited |
 | `precommit` | A directory with a `.pre-commit-config.yaml` | The config | Hook repositories (`repo` and `rev`; `local` and `meta` are excluded), named by URL (`github.com/psf/black`). Audited through the packages they install (see below). Hooks' pinned `additional_dependencies` are reported in their own ecosystems (see below) |
 | `gha` | A repository root with `.github/workflows` | Each workflow and action file | `uses: owner/repo@ref` steps and jobs |
 | `vscode` | An editor directory (`~/.vscode`, `~/.cursor`, `~/.windsurf`, …) | Its `extensions` directory | Installed extensions, as `publisher.name`; their bundled `node_modules` are reported as npm packages |
@@ -143,7 +146,7 @@ pkg:pypi/requests vers:pypi/2.19.0|>=2.31|<2.32
 pkg:github/actions/checkout vers:github/v4|11bd71901bbe5b1630ceea73d27597364c9af683
 ```
 
-The `fetter lookup-name` command finds vulnerabilities for a single package or version, or for every version matching a requirement, with versions listed from the ecosystem's registry (PyPI, npm, crates.io, the Go module proxy, rubygems.org, Packagist, git tags, or Open VSX). Without `-E`, the name is a Python requirement; for other ecosystems, give `name@requirement` in that ecosystem's syntax, or a purl, which names its ecosystem (a `pkg:github` purl is a GitHub Action, or a pre-commit hook with `-E precommit`):
+The `fetter lookup-name` command finds vulnerabilities for a single package or version, or for every version matching a requirement, with versions listed from the ecosystem's registry (PyPI, npm, crates.io, the Go module proxy, rubygems.org, Packagist, nuget.org, pub.dev, hex.pm, git tags, or Open VSX). Without `-E`, the name is a Python requirement; for other ecosystems, give `name@requirement` in that ecosystem's syntax, or a purl, which names its ecosystem (a `pkg:github` purl is a GitHub Action, or a pre-commit hook with `-E precommit`):
 
 ```shell
 $ fetter lookup-name "pip>=25"
@@ -152,6 +155,9 @@ $ fetter -E cargo lookup-name "time@=0.1.43"
 $ fetter -E go lookup-name "golang.org/x/net@>=v0.20.0 <v0.24.0"
 $ fetter -E ruby lookup-name "nokogiri@~> 1.16.0"
 $ fetter -E php lookup-name "guzzlehttp/guzzle@~7.4.0"
+$ fetter -E nuget lookup-name "Newtonsoft.Json@[12.0.1,13.0.1)"
+$ fetter -E pub lookup-name "http@^0.13.0"
+$ fetter -E hex lookup-name "plug@~> 1.3.0"
 $ fetter lookup-name "pkg:npm/lodash@4.17.15"
 $ fetter -E swift lookup-name "github.com/sparkle-project/Sparkle@>=2.6.0 <2.9.0"
 $ fetter -E gha lookup-name "tj-actions/changed-files@v35"
@@ -259,7 +265,7 @@ $ fetter --origin .venv validate --bound requirements.txt --superset --subset
 
 ### Validating All Ecosystems with `fetter.toml`
 
-A `fetter.toml` allow list has one table per ecosystem. Python requirements use PEP 508 syntax; other entries map a package name to a requirement in its ecosystem's native syntax (npm ranges for npm and VS Code, Cargo requirements for Cargo, and refs for GitHub Actions). Go has no range syntax of its own, so Go entries use npm ranges over Go versions, which keep their `v` (`">=v1.2.3 <v2"`). Ruby entries use RubyGems requirements (`"~> 7.1"`, `">= 1.0, < 2"`), PHP entries use Composer constraints (`"^5.4 || ^6.2"`, `"~7.4"`, `"dev-main"`), Swift entries use npm-style ranges (`">=2.6.4 <3"`, or a revision SHA for a branch pin), and browser extension entries (`chromium`, `firefox`) use comma-separated comparisons in the browser's version order (`">=1.62, <2"`, an exact version, or `"*"` for any version). Go and Ruby names are case-sensitive, as in their registries. An array means "any of".
+A `fetter.toml` allow list has one table per ecosystem. Python requirements use PEP 508 syntax; other entries map a package name to a requirement in its ecosystem's native syntax (npm ranges for npm and VS Code, Cargo requirements for Cargo, and refs for GitHub Actions). Go has no range syntax of its own, so Go entries use npm ranges over Go versions, which keep their `v` (`">=v1.2.3 <v2"`). Ruby entries use RubyGems requirements (`"~> 7.1"`, `">= 1.0, < 2"`), PHP entries use Composer constraints (`"^5.4 || ^6.2"`, `"~7.4"`, `"dev-main"`), Swift entries use npm-style ranges (`">=2.6.4 <3"`, or a revision SHA for a branch pin), NuGet entries use NuGet version ranges (`"[1.0,2.0)"`, `"[13.0.1]"` for exactly one version; a bare version is a minimum, as in a `PackageReference`), Pub entries use pub constraints (`"^1.2.3"`, `">=1.0.0 <2.0.0"`, `"any"`), Hex entries use Elixir requirements (`"~> 1.14"`, `">= 1.0.0 and < 2.0.0"`, or a commit SHA for a git dependency), `"*"` is any version in each, and browser extension entries (`chromium`, `firefox`) use comma-separated comparisons in the browser's version order (`">=1.62, <2"`, an exact version, or `"*"` for any version). Go and Ruby names are case-sensitive, as in their registries. An array means "any of".
 
 The `derive` command writes a `fetter.toml` from the packages found (a requirements file, if all of them are Python packages; use `--format` to choose). The `--anchor` (`-a`) argument sets whether observed versions become lower bounds (`lower`), upper bounds (`upper`), or both (`both`: the range from the lowest to the highest version observed, or an exact version if only one is):
 
@@ -464,7 +470,7 @@ repos:
 
 ### Global Options
 
-- `--ecosystem, -E <ECOSYSTEMS>`: Limit to one or more ecosystems (`python`, `npm`, `cargo`, `go`, `ruby`, `php`, `swift`, `precommit`, `gha`, `vscode`, `chromium`, `firefox`), as a comma-separated list or a repeated flag. If omitted, all ecosystems are used.
+- `--ecosystem, -E <ECOSYSTEMS>`: Limit to one or more ecosystems (`python`, `npm`, `cargo`, `go`, `ruby`, `php`, `swift`, `nuget`, `pub`, `hex`, `precommit`, `gha`, `vscode`, `chromium`, `firefox`), as a comma-separated list or a repeated flag. If omitted, all ecosystems are used.
 - `--sites <SITES>`: Which sites to report: `primary` (the default), each ecosystem's primary source of dependency information (installed packages where the ecosystem installs them, otherwise lockfiles or manifests); or `all`, which adds lockfiles of projects whose packages are not installed. With `primary`, an origin named with `--origin` that has no primary sites reports its lockfile or manifest.
 - `--origin <PATHS>`: Provide zero or more origin paths, such as a Python executable or virtual environment, or a project directory. The ecosystem of each path is inferred; a directory can be an origin for several ecosystems. If omitted, all discoverable origins are used. (`--exe` and `-e` are accepted as aliases.)
 - `--root <DIRECTORIES>`: Search only these directories (recursively) for origins, instead of the home directory and system locations.
@@ -698,6 +704,12 @@ fetter monitor-diff --period 600 --control stdin json   # driven by a supervisin
 ```
 
 ## What is New in Fetter
+
+### 5.4.0
+
+Added three ecosystems: NuGet (.NET), Pub (Dart and Flutter), and Hex (Elixir and Erlang), each scanned from restored or fetched dependencies by default and from lockfiles with `--sites all`, and supported in `audit`, `lookup-name` (nuget.org, pub.dev, hex.pm), `fetter.toml` allow lists, `derive`, purls and VERS ranges.
+
+`inspect` reports Dart packages with build hooks (`hook/build.dart`).
 
 ### 5.3.1
 

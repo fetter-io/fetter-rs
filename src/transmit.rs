@@ -785,29 +785,29 @@ mod tests {
         scan["future_table"] = json!([1, 2]);
         let paths = scan["paths"].as_array_mut().unwrap();
         paths.push(json!("/home/user/app"));
-        paths.push(json!("/home/user/app/packages.lock.json"));
+        paths.push(json!("/home/user/app/pom.xml"));
         paths.push(json!("/home/user/proj/registry"));
         let n = paths.len();
         scan["origins"]
             .as_array_mut()
             .unwrap()
-            .push(json!({"ecosystem": "nuget", "path": n - 3, "extra": true}));
+            .push(json!({"ecosystem": "maven", "path": n - 3, "extra": true}));
         let sites = scan["sites"].as_array_mut().unwrap();
-        sites.push(json!({"ecosystem": "nuget", "kind": "lockfile", "path": n - 2}));
+        sites.push(json!({"ecosystem": "maven", "kind": "manifest", "path": n - 2}));
         sites.push(json!({"ecosystem": "npm", "kind": "registry", "path": n - 1}));
-        let (nuget_site, npm_registry_site) = (sites.len() - 2, sites.len() - 1);
+        let (maven_site, npm_registry_site) = (sites.len() - 2, sites.len() - 1);
         scan["origin_sites"]
             .as_array_mut()
             .unwrap()
-            .push(json!({"origin": 2, "sites": [nuget_site]}));
+            .push(json!({"origin": 2, "sites": [maven_site]}));
         let pkgs = scan["packages"].as_array_mut().unwrap();
-        pkgs.push(json!({"package": {"ecosystem": "nuget", "name": "Newtonsoft.Json", "version": "13.0.1"}, "sites": [nuget_site]}));
+        pkgs.push(json!({"package": {"ecosystem": "maven", "name": "org.apache.logging.log4j:log4j-core", "version": "2.14.1"}, "sites": [maven_site]}));
         // a known ecosystem found only at an unknown kind of site
         pkgs.push(json!({"package": {"ecosystem": "npm", "name": "left-pad", "version": "1.3.0", "license": "MIT"}, "sites": [npm_registry_site]}));
         scan["config"]["ecosystems"]
             .as_array_mut()
             .unwrap()
-            .push(json!("nuget"));
+            .push(json!("maven"));
 
         let p = MonitorPayload::from_json(&v.to_string()).unwrap();
         assert_eq!(p.schema, 7);
@@ -821,7 +821,7 @@ mod tests {
                 .iter()
                 .map(String::as_str)
                 .collect::<Vec<_>>(),
-            ["nuget", "registry"]
+            ["maven", "registry"]
         );
     }
 

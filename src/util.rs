@@ -63,7 +63,7 @@ impl From<FlagLog> for bool {
 )]
 #[serde(rename_all = "lowercase")]
 pub enum SiteSelect {
-    /// Only each ecosystem's primary source of dependency information: installed packages where the ecosystem installs them (Python, npm, PHP, Ruby, extensions), otherwise lockfiles (Cargo, Swift) or manifests (Go, GitHub Actions, pre-commit).
+    /// Only each ecosystem's primary source of dependency information: installed packages (Python, npm, PHP, Ruby, extensions), built or resolved ones (a Cargo project's `target`, Swift checkouts, a restored NuGet project or built .NET application, a resolved Pub package, fetched Hex dependencies), otherwise manifests (Go, GitHub Actions, pre-commit).
     #[default]
     Primary,
     /// All Sites, including lockfiles of projects whose packages are not installed.
@@ -738,7 +738,7 @@ mod tests {
         let hashed = hash_paths(&paths, &config);
         assert_eq!(
             hashed,
-            "88a4d4453a5ec2b68fc7b4ac766c4bd2e1c40b42b17383d31162d9f9a660e87d"
+            "b5a81639b73605da95fa83148d2661ba96779659a77628d27d331f2d85e825fa"
         )
     }
 
@@ -749,7 +749,7 @@ mod tests {
         let hashed = hash_paths(&paths, &config);
         assert_eq!(
             hashed,
-            "497d531089d1e532e8a91ad8d7023d15062fa00525fb532ada5600af1931f276"
+            "c9154b20820c97ca1b99e28d15c44ad2d39db3becb96bdbb89da1d6fab9f69a9"
         )
     }
 

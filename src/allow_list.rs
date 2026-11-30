@@ -29,8 +29,12 @@ use std::fs;
 use std::path::Path;
 
 use crate::dep_manifest::DepManifest;
+use crate::eco::dart::PubReq;
 use crate::eco::go::semver_of as go_semver;
 use crate::eco::go::strip_version_v;
+use crate::eco::hex::HexReq;
+use crate::eco::nuget::NuGetRange;
+use crate::eco::nuget::NuGetVersion;
 use crate::eco::php::is_branch_version;
 use crate::eco::php::ComposerConstraint;
 use crate::eco::php::ComposerVersion;
@@ -51,13 +55,13 @@ const ANY: &str = "*";
 /// For `derive --anchor both`: the observed range from `lo` to `hi` (inclusive) in the ecosystem's syntax, or an exact version if they are the same.
 fn both_spec(eco: Ecosystem, lo: &str, hi: &str) -> String {
     if lo == hi {
-        return match eco {
-            // a bare cargo version is a caret requirement
-            Ecosystem::Cargo => format!("={lo}"),
-            _ => lo.to_string(),
-        };
+        return exact_spec(eco, lo);
     }
     match eco {
+        // NuGet interval notation
+        Ecosystem::NuGet => format!("[{lo}, {hi}]"),
+        // Elixir requirements join clauses with `and`
+        Ecosystem::Hex => format!(">= {lo} and <= {hi}"),
         // comma-separated constraints all hold
         Ecosystem::Cargo | Ecosystem::Ruby | Ecosystem::Chromium | Ecosystem::Firefox => {
             format!(">={lo}, <={hi}")
@@ -67,12 +71,34 @@ fn both_spec(eco: Ecosystem, lo: &str, hi: &str) -> String {
     }
 }
 
+/// Exactly one version in the ecosystem's syntax.
+fn exact_spec(eco: Ecosystem, v: &str) -> String {
+    match eco {
+        // a bare cargo version is a caret requirement
+        Ecosystem::Cargo => format!("={v}"),
+        // a bare NuGet version is a minimum
+        Ecosystem::NuGet => format!("[{v}]"),
+        _ => v.to_string(),
+    }
+}
+
+/// For `derive --anchor lower` and `upper`: versions at least, or at most, `v` in the ecosystem's syntax.
+fn bound_spec(eco: Ecosystem, v: &str, lower: bool) -> String {
+    match (eco, lower) {
+        (Ecosystem::NuGet, true) => format!("[{v}, )"),
+        (Ecosystem::NuGet, false) => format!("(, {v}]"),
+        (_, true) => format!(">={v}"),
+        (_, false) => format!("<={v}"),
+    }
+}
+
 /// A version as ordered by its ecosystem, for `derive`. Only one variant occurs within an ecosystem.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum VersionKey {
     Semver(semver::Version),
     Gem(GemVersion),
     Composer(ComposerVersion),
+    NuGet(NuGetVersion),
     /// Chromium and Firefox extension versions, by `browser_version::compare`.
     Browser(BrowserVersion),
 }
@@ -115,6 +141,7 @@ fn version_key(eco: Ecosystem, v: &str) -> Option<VersionKey> {
         Ecosystem::Go => go_semver(v).map(VersionKey::Semver),
         Ecosystem::Ruby => GemVersion::parse(v).map(VersionKey::Gem),
         Ecosystem::Php => ComposerVersion::parse(v).map(VersionKey::Composer),
+        Ecosystem::NuGet => NuGetVersion::parse(v).map(VersionKey::NuGet),
         Ecosystem::Chromium if !crate::eco::browser_version::is_chromium_version(v) => {
             None
         }
@@ -144,6 +171,12 @@ enum Requirement {
     SwiftReq(Vec<nodejs_semver::Range>, Vec<String>),
     /// Chromium and Firefox extensions: comma-separated comparison clauses (`">=1.2, <2"`), a bare version, or `*`, in the ecosystem's version order; any of them.
     BrowserReq(Vec<crate::eco::browser_version::BrowserReq>),
+    /// NuGet: version ranges (`"[1.0,2.0)"`, `"[1.2.3]"`; a bare version is a minimum); any of them.
+    NuGetReq(Vec<NuGetRange>),
+    /// Pub: pub constraints (`"^1.2.3"`, `">=1.0.0 <2.0.0"`, `"any"`; a bare version is exact); any of them.
+    PubReq(Vec<PubReq>),
+    /// Hex: Elixir requirements (`"~> 1.14"`, `">= 1.0.0 and < 2.0.0"`; a bare version is exact), and commit SHAs (of git dependencies) matched exactly; any of them.
+    HexReq(Vec<HexReq>, Vec<String>),
 }
 
 /// One requirement for one package of a non-Python ecosystem: one or more specs, satisfied if any is (in a `fetter.toml`, a string or an array of strings). Arrays let any ecosystem express alternatives, e.g. a pre-release outside a range (`[">=7.18.7", "8.0.0-rc.1"]`), which cargo syntax cannot express in one requirement.
@@ -262,6 +295,28 @@ impl ReqEntry {
                     })
                     .collect::<Result<_, _>>()?,
             ),
+            Ecosystem::NuGet => Requirement::NuGetReq(
+                specs
+                    .iter()
+                    .map(|s| NuGetRange::parse(s).map_err(|e| err(s, &e)))
+                    .collect::<Result<_, _>>()?,
+            ),
+            Ecosystem::Pub => Requirement::PubReq(
+                specs
+                    .iter()
+                    .map(|s| PubReq::parse(s).map_err(|e| err(s, &e)))
+                    .collect::<Result<_, _>>()?,
+            ),
+            Ecosystem::Hex => {
+                let (shas, reqs): (Vec<&String>, Vec<&String>) =
+                    specs.iter().partition(|s| is_sha(s.trim()));
+                Requirement::HexReq(
+                    reqs.iter()
+                        .map(|s| HexReq::parse(s).map_err(|e| err(s, &e)))
+                        .collect::<Result<_, _>>()?,
+                    shas.iter().map(|s| s.trim().to_lowercase()).collect(),
+                )
+            }
             Ecosystem::Python => {
                 return Err("Python requirements are PEP 508 lines".into())
             }
@@ -332,6 +387,12 @@ impl ReqEntry {
             }
             Requirement::BrowserReq(reqs) => {
                 reqs.iter().any(|r| r.matches(self.ecosystem, &version))
+            }
+            Requirement::NuGetReq(rs) => rs.iter().any(|r| r.matches(&version)),
+            Requirement::PubReq(rs) => rs.iter().any(|r| r.matches(&version)),
+            Requirement::HexReq(rs, shas) => {
+                shas.contains(&version.to_lowercase())
+                    || rs.iter().any(|r| r.matches(&version))
             }
             Requirement::GhaRefs(None) => true,
             Requirement::GhaRefs(Some(refs)) => refs
@@ -736,20 +797,24 @@ impl AllowList {
                 versions.sort_by(|a, b| a.1.cmp(&b.1));
                 versions.dedup_by(|a, b| a.1 == b.1);
                 let base = match anchor {
-                    Anchor::Lower => versions.first().map(|(v, _)| format!(">={v}")),
-                    Anchor::Upper => versions.last().map(|(v, _)| format!("<={v}")),
+                    Anchor::Lower => {
+                        versions.first().map(|(v, _)| bound_spec(eco, v, true))
+                    }
+                    Anchor::Upper => {
+                        versions.last().map(|(v, _)| bound_spec(eco, v, false))
+                    }
                     Anchor::Both => versions
                         .first()
                         .zip(versions.last())
                         .map(|((lo, _), (hi, _))| both_spec(eco, lo, hi)),
                 };
-                // unordered versions are each allowed as an exact alternative: PHP branch versions (`dev-main`) and Swift revision pins (a SHA)
+                // unordered versions are each allowed as an exact alternative: PHP branch versions (`dev-main`), and Swift revision pins and Hex git dependencies (a SHA)
                 let mut branches: Vec<String> = pkgs
                     .iter()
                     .map(|p| p.version.to_string())
                     .filter(|v| match eco {
                         Ecosystem::Php => is_branch_version(v),
-                        Ecosystem::Swift => is_sha(v),
+                        Ecosystem::Swift | Ecosystem::Hex => is_sha(v),
                         _ => false,
                     })
                     .collect();
@@ -769,12 +834,7 @@ impl AllowList {
                         if !entry.matches(p)
                             && version_key(eco, &p.version.to_string()).is_some()
                         {
-                            let v = p.version.to_string();
-                            specs.push(if eco == Ecosystem::Cargo {
-                                format!("={v}")
-                            } else {
-                                v
-                            });
+                            specs.push(exact_spec(eco, &p.version.to_string()));
                         }
                     }
                 }
@@ -1454,6 +1514,98 @@ requirements = [
             "{text}"
         );
         assert!(text.contains("\"lox/xhprof\" = \"dev-master\""), "{text}");
+    }
+
+    #[test]
+    fn test_nuget_pub_hex_semantics_and_derive_a() {
+        let toml = r#"
+[nuget]
+"Newtonsoft.Json" = "[13.0.1, 14.0)"
+"Serilog" = "3.0"
+[pub]
+http = "^0.13.0"
+[hex]
+plug = "~> 1.14"
+live = ["~> 0.20", "0123456789abcdef0123456789abcdef01234567"]
+"#;
+        let al = AllowList::from_fetter_toml(toml).unwrap();
+        let m = |eco: Ecosystem, key: &str, v: &str| {
+            let e = al.section(eco).unwrap().get(key).unwrap();
+            e.matches(&pkg(eco, &e.name, v))
+        };
+        // NuGet ids are case-insensitive; a bare version is a minimum
+        assert!(m(Ecosystem::NuGet, "newtonsoft.json", "13.0.3"));
+        assert!(!m(Ecosystem::NuGet, "newtonsoft.json", "12.0.3"));
+        assert!(m(Ecosystem::NuGet, "serilog", "4.1.0"));
+        assert!(!m(Ecosystem::NuGet, "serilog", "2.12.0"));
+        // pub's caret for 0.x allows only the same minor version
+        assert!(m(Ecosystem::Pub, "http", "0.13.6"));
+        assert!(!m(Ecosystem::Pub, "http", "1.0.0"));
+        assert!(m(Ecosystem::Hex, "plug", "1.16.1"));
+        assert!(!m(Ecosystem::Hex, "plug", "2.0.0"));
+        // a git dependency's commit
+        assert!(m(
+            Ecosystem::Hex,
+            "live",
+            "0123456789abcdef0123456789abcdef01234567"
+        ));
+
+        let packages = vec![
+            pkg(Ecosystem::NuGet, "Newtonsoft.Json", "12.0.3"),
+            pkg(Ecosystem::NuGet, "Newtonsoft.Json", "13.0.1"),
+            pkg(Ecosystem::NuGet, "Serilog", "3.1.1"),
+            pkg(Ecosystem::NuGet, "Serilog", "4.0.0-dev-02160"),
+            pkg(Ecosystem::Pub, "http", "0.13.2"),
+            pkg(Ecosystem::Pub, "http", "1.2.0"),
+            pkg(Ecosystem::Hex, "plug", "1.3.0"),
+            pkg(Ecosystem::Hex, "plug", "1.14.0"),
+            pkg(
+                Ecosystem::Hex,
+                "live",
+                "0123456789abcdef0123456789abcdef01234567",
+            ),
+        ];
+        for anchor in [Anchor::Lower, Anchor::Upper, Anchor::Both] {
+            let text = AllowList::from_packages(&packages, anchor)
+                .unwrap()
+                .to_toml();
+            let back = AllowList::from_fetter_toml(&text).unwrap();
+            for p in &packages {
+                let entry = back.section(p.ecosystem).unwrap().get(&p.key).unwrap();
+                assert!(entry.matches(p), "{p} {entry} {text}");
+            }
+        }
+        let text = AllowList::from_packages(&packages, Anchor::Both)
+            .unwrap()
+            .to_toml();
+        for expected in [
+            // NuGet interval notation, and one version exactly
+            "\"Newtonsoft.Json\" = \"[12.0.3, 13.0.1]\"",
+            "\"Serilog\" = \"[3.1.1, 4.0.0-dev-02160]\"",
+            "\"http\" = \">=0.13.2 <=1.2.0\"",
+            "\"plug\" = \">= 1.3.0 and <= 1.14.0\"",
+            "\"live\" = \"0123456789abcdef0123456789abcdef01234567\"",
+        ] {
+            assert!(text.contains(expected), "{expected}\n{text}");
+        }
+        let lower = AllowList::from_packages(&packages, Anchor::Lower)
+            .unwrap()
+            .to_toml();
+        assert!(
+            lower.contains("\"Newtonsoft.Json\" = \"[12.0.3, )\""),
+            "{lower}"
+        );
+        let upper = AllowList::from_packages(&packages, Anchor::Upper)
+            .unwrap()
+            .to_toml();
+        assert!(
+            upper.contains("\"Newtonsoft.Json\" = \"(, 13.0.1]\""),
+            "{upper}"
+        );
+        let one = AllowList::from_packages(&packages[..1], Anchor::Both)
+            .unwrap()
+            .to_toml();
+        assert!(one.contains("\"Newtonsoft.Json\" = \"[12.0.3]\""), "{one}");
     }
 
     #[test]

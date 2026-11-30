@@ -4,10 +4,13 @@ pub(crate) mod browser;
 pub(crate) mod browser_version;
 pub(crate) mod cargo;
 pub(crate) mod chromium;
+pub(crate) mod dart;
 pub(crate) mod firefox;
 pub(crate) mod gha;
 pub(crate) mod go;
+pub(crate) mod hex;
 pub(crate) mod npm;
+pub(crate) mod nuget;
 pub(crate) mod php;
 pub(crate) mod precommit;
 pub(crate) mod python;
@@ -227,6 +230,9 @@ static SWIFT: swift::SwiftScanner = swift::SwiftScanner;
 static VSCODE: vscode::VsCodeScanner = vscode::VsCodeScanner;
 static CHROMIUM: chromium::ChromiumScanner = chromium::ChromiumScanner;
 static FIREFOX: firefox::FirefoxScanner = firefox::FirefoxScanner;
+static NUGET: nuget::NuGetScanner = nuget::NuGetScanner;
+static PUB: dart::PubScanner = dart::PubScanner;
+static HEX: hex::HexScanner = hex::HexScanner;
 
 /// Return the scanner for an ecosystem, if one is implemented.
 pub(crate) fn scanner_for(ecosystem: Ecosystem) -> Option<&'static dyn EcosystemScanner> {
@@ -243,6 +249,9 @@ pub(crate) fn scanner_for(ecosystem: Ecosystem) -> Option<&'static dyn Ecosystem
         Ecosystem::Swift => Some(&SWIFT),
         Ecosystem::Chromium => Some(&CHROMIUM),
         Ecosystem::Firefox => Some(&FIREFOX),
+        Ecosystem::NuGet => Some(&NUGET),
+        Ecosystem::Pub => Some(&PUB),
+        Ecosystem::Hex => Some(&HEX),
     }
 }
 

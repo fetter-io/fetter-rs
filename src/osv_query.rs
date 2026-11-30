@@ -165,6 +165,12 @@ pub(crate) fn is_osv_queryable(package: &Package) -> bool {
     {
         return false;
     }
+    // a Hex git dependency is versioned by its commit, which names no release
+    if package.ecosystem == crate::ecosystem::Ecosystem::Hex
+        && crate::osv_match::is_sha(&version)
+    {
+        return false;
+    }
     // a composer branch version names no release; OSV compares it as a string, matching unrelated advisories
     if package.ecosystem == crate::ecosystem::Ecosystem::Php
         && crate::eco::php::is_branch_version(&version)
@@ -619,6 +625,18 @@ mod tests {
             "dev-master"
         )));
         assert!(!is_osv_queryable(&pkg(Ecosystem::Php, "acme/x", "2.x-dev")));
+        assert!(is_osv_queryable(&pkg(Ecosystem::Hex, "plug", "1.3.0")));
+        assert!(!is_osv_queryable(&pkg(
+            Ecosystem::Hex,
+            "live",
+            "0123456789abcdef0123456789abcdef01234567"
+        )));
+        assert!(is_osv_queryable(&pkg(
+            Ecosystem::NuGet,
+            "Newtonsoft.Json",
+            "12.0.3"
+        )));
+        assert!(is_osv_queryable(&pkg(Ecosystem::Pub, "http", "0.13.2")));
         assert!(is_osv_queryable(&pkg(
             Ecosystem::Php,
             "guzzlehttp/guzzle",

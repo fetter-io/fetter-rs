@@ -11,6 +11,8 @@
 //! | `golang` | go | SemVer 2.0 of `v`-prefixed versions |
 //! | `gem` | ruby | RubyGems (`Gem::Version`) |
 //! | `composer` | php | composer |
+//! | `nuget` | nuget | NuGet (`NuGetVersion`) |
+//! | `pub`, `hex` | pub, hex | SemVer 2.0 |
 //! | `github` | gha, precommit | none: refs are matched exactly |
 //! | `lexicographic` | (general) | byte order |
 //! | `all`, `none` | (general) | only `*`: every version, or none |
@@ -20,13 +22,14 @@
 use std::fmt;
 
 use crate::eco::go::semver_of as go_semver;
+use crate::eco::nuget::NuGetVersion;
 use crate::eco::php::ComposerVersion;
 use crate::eco::ruby::GemVersion;
 use crate::osv_match::is_sha;
 use crate::version_spec::VersionSpec;
 
 /// The vers types fetter can compare.
-const TYPES: [&str; 13] = [
+const TYPES: [&str; 16] = [
     "pypi",
     "chrome-extension",
     "npm",
@@ -37,6 +40,9 @@ const TYPES: [&str; 13] = [
     "golang",
     "gem",
     "composer",
+    "nuget",
+    "pub",
+    "hex",
     "github",
     "lexicographic",
     "all",
@@ -86,6 +92,7 @@ pub(crate) enum Key {
     Semver(semver::Version),
     Gem(GemVersion),
     Composer(ComposerVersion),
+    NuGet(NuGetVersion),
     Lex(String),
 }
 
@@ -93,12 +100,13 @@ pub(crate) enum Key {
 pub(crate) fn key(ty: &str, v: &str) -> Option<Key> {
     match ty {
         "pypi" => Some(Key::Pep440(VersionSpec::new(v))),
-        "npm" | "cargo" | "vscode-extension" | "swift" | "semver" => {
+        "npm" | "cargo" | "vscode-extension" | "swift" | "semver" | "pub" | "hex" => {
             semver::Version::parse(v).ok().map(Key::Semver)
         }
         "golang" => go_semver(v).map(Key::Semver),
         "gem" => GemVersion::parse(v).map(Key::Gem),
         "composer" => ComposerVersion::parse(v).map(Key::Composer),
+        "nuget" => NuGetVersion::parse(v).map(Key::NuGet),
         "lexicographic" => Some(Key::Lex(v.to_string())),
         // one to four integers, compared numerically
         "chrome-extension" => crate::eco::browser_version::is_chromium_version(v)

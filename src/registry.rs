@@ -4,6 +4,9 @@
 //! - Cargo: the crates.io sparse index (`https://index.crates.io/…`), the endpoint cargo itself uses; yanked versions are excluded. (The crates.io web API requires a User-Agent and is rate limited.)
 //! - GitHub Actions: tags from `git ls-remote --tags --refs https://github.com/<owner>/<repo>` (no token or API rate limit; requires `git`).
 //! - VS Code: Open VSX (`https://open-vsx.org/api/<publisher>/<name>`).
+//! - NuGet: the nuget.org flat container (`https://api.nuget.org/v3-flatcontainer/<id>/index.json`, the id lowercased).
+//! - Pub: `https://pub.dev/api/packages/<name>`.
+//! - Hex: `https://hex.pm/api/packages/<name>` (its `releases`).
 //!
 //! Each registry also gives the package's canonical name, which matters where OSV names are case-sensitive (VS Code).
 
@@ -133,8 +136,55 @@ fn sort_versions(eco: Ecosystem, versions: Vec<String>) -> Vec<String> {
             });
             v
         }
+        Ecosystem::NuGet => {
+            let mut v: Vec<(crate::eco::nuget::NuGetVersion, String)> = versions
+                .into_iter()
+                .filter_map(|s| {
+                    crate::eco::nuget::NuGetVersion::parse(&s).map(|p| (p, s))
+                })
+                .collect();
+            v.sort_by(|a, b| a.0.cmp(&b.0));
+            v.into_iter().map(|(_, s)| s).collect()
+        }
+        Ecosystem::Pub | Ecosystem::Hex => {
+            let mut v: Vec<(semver::Version, String)> = versions
+                .into_iter()
+                .filter_map(|s| semver::Version::parse(&s).ok().map(|p| (p, s)))
+                .collect();
+            v.sort_by(|a, b| a.0.cmp(&b.0));
+            v.into_iter().map(|(_, s)| s).collect()
+        }
         Ecosystem::Python => versions,
     }
+}
+
+/// Versions from a JSON response: the string at `version_key` of each object in the array at `list_key` (or the strings of that array, if `version_key` is None).
+fn parse_version_list(
+    registry: &str,
+    name: &str,
+    body: &str,
+    list_key: &str,
+    version_key: Option<&str>,
+) -> ResultDynError<RegistryVersions> {
+    let v: serde_json::Value = serde_json::from_str(body)?;
+    let entries = v
+        .get(list_key)
+        .and_then(|e| e.as_array())
+        .ok_or_else(|| format!("Unexpected {registry} response for {name}"))?;
+    let mut versions: Vec<String> = entries
+        .iter()
+        .filter_map(|e| match version_key {
+            Some(k) => e.get(k).and_then(|n| n.as_str()),
+            None => e.as_str(),
+        })
+        .map(str::to_string)
+        .collect();
+    versions.sort();
+    versions.dedup();
+    Ok(RegistryVersions {
+        name: name.to_string(),
+        versions,
+    })
 }
 
 /// Versions from the rubygems.org versions API (`[{"number": "1.2.3", "platform": "ruby", ...}, ...]`), one per number.
@@ -439,6 +489,31 @@ fn query(
                 .map_err(|e| http_error("Packagist", name, e))?;
             parse_packagist(&key, &body)
         }
+        Ecosystem::NuGet => {
+            // the flat container lists versions normalized and lowercased; ids are case-insensitive, so the name is kept as given
+            let url = format!(
+                "https://api.nuget.org/v3-flatcontainer/{}/index.json",
+                name.to_lowercase()
+            );
+            let body = client
+                .get(&url)
+                .map_err(|e| http_error("nuget.org", name, e))?;
+            parse_version_list("nuget.org", name, &body, "versions", None)
+        }
+        Ecosystem::Pub => {
+            let url = format!("https://pub.dev/api/packages/{name}");
+            let body = client
+                .get(&url)
+                .map_err(|e| http_error("pub.dev", name, e))?;
+            parse_version_list("pub.dev", name, &body, "versions", Some("version"))
+        }
+        Ecosystem::Hex => {
+            let url = format!("https://hex.pm/api/packages/{name}");
+            let body = client
+                .get(&url)
+                .map_err(|e| http_error("hex.pm", name, e))?;
+            parse_version_list("hex.pm", name, &body, "releases", Some("version"))
+        }
         // OSV has no browser extension advisories, so there is nothing to look up versions for
         Ecosystem::Chromium | Ecosystem::Firefox => Err(format!(
             "{eco} extensions have no vulnerability database in OSV; lookup is not supported"
@@ -500,6 +575,55 @@ mod tests {
         assert_eq!(crates_index_path("abc"), "3/a/abc");
         assert_eq!(crates_index_path("serde"), "se/rd/serde");
         assert_eq!(crates_index_path("Inflector"), "in/fl/inflector");
+    }
+
+    #[test]
+    fn test_nuget_pub_hex_versions_a() {
+        let s = |e: Ecosystem, v: &[&str]| {
+            sort_versions(e, v.iter().map(|s| s.to_string()).collect())
+        };
+        assert_eq!(
+            s(
+                Ecosystem::NuGet,
+                &["13.0.1", "4.0.1", "13.0.1-beta1", "9.0.1.1", "x"]
+            ),
+            vec!["4.0.1", "9.0.1.1", "13.0.1-beta1", "13.0.1"]
+        );
+        assert_eq!(
+            s(Ecosystem::Hex, &["1.10.0", "1.9.0", "1.10.0-rc.0"]),
+            vec!["1.9.0", "1.10.0-rc.0", "1.10.0"]
+        );
+        let rv = parse_version_list(
+            "nuget.org",
+            "Newtonsoft.Json",
+            r#"{"versions": ["3.5.8", "13.0.1"]}"#,
+            "versions",
+            None,
+        )
+        .unwrap();
+        assert_eq!(rv.versions, vec!["13.0.1", "3.5.8"]);
+        let rv = parse_version_list(
+            "pub.dev",
+            "http",
+            r#"{"name": "http", "versions": [{"version": "1.2.0", "pubspec": {}}, {"version": "0.13.2"}]}"#,
+            "versions",
+            Some("version"),
+        )
+        .unwrap();
+        assert_eq!(rv.versions, vec!["0.13.2", "1.2.0"]);
+        let rv = parse_version_list(
+            "hex.pm",
+            "plug",
+            r#"{"releases": [{"version": "1.14.0", "url": "x"}], "retirements": {}}"#,
+            "releases",
+            Some("version"),
+        )
+        .unwrap();
+        assert_eq!(rv.versions, vec!["1.14.0"]);
+        assert!(
+            parse_version_list("hex.pm", "plug", "{}", "releases", Some("version"))
+                .is_err()
+        );
     }
 
     #[test]

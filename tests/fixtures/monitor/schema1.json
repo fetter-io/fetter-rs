@@ -15,7 +15,10 @@
         "precommit",
         "swift",
         "chromium",
-        "firefox"
+        "firefox",
+        "nuget",
+        "pub",
+        "hex"
       ],
       "force_usite": false,
       "roots": [],
