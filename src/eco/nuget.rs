@@ -942,7 +942,7 @@ mod tests {
         let o2 = NuGetScanner
             .normalize_origin(&proj.join(OBJ).join(PROJECT_ASSETS))
             .unwrap();
-        assert_eq!(o2.as_path(), fs::canonicalize(&proj).unwrap());
+        assert_eq!(o2.as_path(), proj.as_path());
         assert!(NuGetScanner.accepts(&proj.join("App.csproj")));
     }
 

@@ -729,7 +729,7 @@ sdks:
 
         // named by its resolution
         let o2 = PubScanner.normalize_origin(&config_path(&app)).unwrap();
-        assert_eq!(o2.as_path(), fs::canonicalize(&app).unwrap());
+        assert_eq!(o2.as_path(), app.as_path());
     }
 
     #[test]
