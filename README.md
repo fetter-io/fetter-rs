@@ -738,7 +738,7 @@ fetter monitor-diff --period 600 --control stdin json   # driven by a supervisin
 
 ### 5.5.0
 
-`purge-pattern` and `purge-invalid` remove packages in every ecosystem that installs files: npm, VS Code, Cargo, Ruby, PHP, NuGet, Pub, Hex, Swift, Go, Firefox and Chromium, as well as Python. Ecosystems other than Python must be named with `-E`; without `-E`, purge acts on Python only, as before, and warns that `-E` will be required in 6.0. Both commands take `--dry-run`, and report what was removed, skipped or failed (exiting with an error on a failure). Package managers' records are left as they are, and a note says how to resync them. Unpacked Chromium extensions and development Firefox add-ons are listed but never purged.
+`purge-pattern` and `purge-invalid` remove packages in every ecosystem that installs files: npm, VS Code, Cargo, Ruby, PHP, NuGet, Pub, Hex, Swift, Go, Firefox and Chromium, as well as Python. Ecosystems other than Python must be named with `-E`; without `-E`, purge acts on Python only. Both commands take `--dry-run`, and report what was removed, skipped or failed (exiting with an error on a failure). Package managers' records are left as they are. Unpacked Chromium extensions and development Firefox add-ons are listed but never purged.
 
 `unpack-count` and `unpack-files` list Swift dependency checkouts and Go module cache entries.
 
