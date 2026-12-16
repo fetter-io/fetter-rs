@@ -213,7 +213,11 @@ pub(crate) fn artifacts_from_record(
     if let Some(dir_src) = package.to_src_dir(site) {
         dirs.push(dir_src);
     };
-    Ok(Artifacts { files, dirs })
+    Ok(Artifacts {
+        files,
+        dirs,
+        keep: None,
+    })
 }
 
 //------------------------------------------------------------------------------

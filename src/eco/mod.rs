@@ -91,11 +91,12 @@ pub(crate) fn site_hooks(site: &Site) -> Vec<Hook> {
     hooks
 }
 
-/// The installed files of one package at one site (for `unpack-*` and `purge-*`). `files` are explicit files, each with whether it exists; `dirs` are directories that belong wholly to the package (removed recursively by `purge-*`).
+/// The installed files of one package at one site (for `unpack-*` and `purge-*`). `files` are explicit files, each with whether it exists; `dirs` are directories that belong wholly to the package (removed recursively by `purge-*`). `keep` is a reason `purge-*` must not remove them (e.g. they are the user's own source); `unpack-*` lists them all the same.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Artifacts {
     pub(crate) files: Vec<(PathBuf, bool)>,
     pub(crate) dirs: Vec<PathBuf>,
+    pub(crate) keep: Option<&'static str>,
 }
 
 impl Artifacts {
@@ -106,7 +107,19 @@ impl Artifacts {
             collect_files(dir, exclude, &mut files);
         }
         files.sort();
-        Artifacts { files, dirs }
+        Artifacts {
+            files,
+            dirs,
+            keep: None,
+        }
+    }
+
+    /// The same artifacts, which `purge-*` must not remove, for `reason`.
+    pub(crate) fn kept(self, reason: &'static str) -> Self {
+        Artifacts {
+            keep: Some(reason),
+            ..self
+        }
     }
 }
 
@@ -205,6 +218,11 @@ pub(crate) trait EcosystemScanner: Sync {
     /// Read all Hooks from a Site (for `inspect`). Default: none.
     fn site_to_hooks(&self, _site: &Site) -> Vec<Hook> {
         Vec::new()
+    }
+
+    /// The kinds of Site whose artifacts are this ecosystem's installed files: the sites `unpack-*` counts as installed and `purge-*` removes from. Default: installed sites (not lockfiles or manifests that only name packages).
+    fn artifact_site_kinds(&self) -> &'static [SiteKind] {
+        &[SiteKind::Installed]
     }
 
     /// Installed artifacts of the `wanted` packages at a Site (for `unpack-*` and `purge-*`), one entry per package; a package installed several times within the site has its artifacts merged. Wanted packages without artifacts at this site are omitted. Default: none, as lockfile and manifest sites have no installed files.

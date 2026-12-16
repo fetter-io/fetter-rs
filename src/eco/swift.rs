@@ -17,6 +17,7 @@ use std::time::SystemTime;
 use serde_json::Value as JsonValue;
 
 use crate::eco::precommit::repo_name;
+use crate::eco::Artifacts;
 use crate::eco::Detect;
 use crate::eco::DirItem;
 use crate::eco::EcosystemScanner;
@@ -39,6 +40,9 @@ use crate::version_spec::VersionSpec;
 
 const PACKAGE_RESOLVED: &str = "Package.resolved";
 const PACKAGE_SWIFT: &str = "Package.swift";
+/// The directory of dependency checkouts beside a `workspace-state.json`.
+const CHECKOUTS: &str = "checkouts";
+
 /// SwiftPM's build directory, beside `Package.swift`; its `checkouts` hold dependencies' sources and resolved files.
 const BUILD_DIR: &str = ".build";
 /// SwiftPM's record of the dependencies it checked out (in `.build`, or in an Xcode `SourcePackages` directory).
@@ -147,6 +151,36 @@ fn packages_from_workspace_state(content: &str) -> Vec<Package> {
         .filter_map(|p| pin_package(&p))
         .collect();
     unique.into_iter().collect()
+}
+
+/// The checked-out (source control) dependencies of a `workspace-state.json`, each with its `subpath` under `checkouts`. Registry downloads, edited and local dependencies are excluded.
+fn checkouts_from_workspace_state(content: &str) -> Vec<(Package, String)> {
+    let Ok(v) = serde_json::from_str::<JsonValue>(content) else {
+        return Vec::new();
+    };
+    v.get("object")
+        .and_then(|o| o.get("dependencies"))
+        .and_then(JsonValue::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|d| {
+            matches!(
+                d.get("state")
+                    .and_then(|s| s.get("name"))
+                    .and_then(JsonValue::as_str),
+                Some("sourceControlCheckout" | "checkout")
+            )
+        })
+        .filter_map(|d| {
+            let subpath = d.get("subpath")?.as_str()?;
+            // a subpath is a single directory name; never follow one out of `checkouts`
+            if subpath.is_empty() || subpath.contains(['/', '\\']) || subpath == ".." {
+                return None;
+            }
+            let p = pin_package(&state_dependency_pin(d)?)?;
+            Some((p, subpath.to_string()))
+        })
+        .collect()
 }
 
 /// The `WorkspacePath` of an XML `info.plist` (as Xcode writes in each DerivedData folder).
@@ -327,6 +361,31 @@ impl EcosystemScanner for SwiftScanner {
             SiteKind::Installed => packages_from_workspace_state(&content),
             _ => packages_from_resolved(&content),
         }
+    }
+
+    /// For a `workspace-state.json`, each checked-out dependency's directory in `checkouts` beside it (`.build/checkouts`, or Xcode's `SourcePackages/checkouts`).
+    fn site_to_artifacts(
+        &self,
+        site: &Site,
+        wanted: &HashSet<&Package>,
+    ) -> Vec<(Package, Artifacts)> {
+        if site.kind != SiteKind::Installed {
+            return Vec::new();
+        }
+        let (Ok(content), Some(dir)) =
+            (fs::read_to_string(site.as_path()), site.as_path().parent())
+        else {
+            return Vec::new();
+        };
+        let checkouts = dir.join(CHECKOUTS);
+        let mut seen = HashSet::new();
+        checkouts_from_workspace_state(&content)
+            .into_iter()
+            .filter(|(p, _)| wanted.contains(p))
+            .map(|(p, sub)| (p, checkouts.join(sub)))
+            .filter(|(p, d)| d.is_dir() && seen.insert(p.clone()))
+            .map(|(p, d)| (p, Artifacts::from_dirs(vec![d], &[])))
+            .collect()
     }
 }
 
@@ -516,6 +575,31 @@ mod tests {
         assert_eq!(sites.len(), 2);
         assert_eq!(sites[0].kind, SiteKind::Installed);
         assert_eq!(SwiftScanner.site_to_packages(&sites[0]).len(), 4);
+
+        // artifacts: the checkouts present; not the registry download
+        let checkouts = dir.path().join(BUILD_DIR).join(CHECKOUTS);
+        for sub in ["Sparkle", "Commander", "local", "edited"] {
+            fs::create_dir_all(checkouts.join(sub)).unwrap();
+            fs::write(checkouts.join(sub).join("Package.swift"), "").unwrap();
+        }
+        let pkgs = SwiftScanner.site_to_packages(&sites[0]);
+        let wanted: HashSet<&Package> = pkgs.iter().collect();
+        let arts = SwiftScanner.site_to_artifacts(&sites[0], &wanted);
+        let mut dirs: Vec<PathBuf> =
+            arts.iter().map(|(_, a)| a.dirs[0].clone()).collect();
+        dirs.sort();
+        assert_eq!(
+            dirs,
+            [checkouts.join("Commander"), checkouts.join("Sparkle")]
+        );
+        assert_eq!(arts.len(), 2);
+        assert!(arts
+            .iter()
+            .all(|(_, a)| a.files.len() == 1 && a.keep.is_none()));
+        // the lockfile site has none
+        assert!(SwiftScanner
+            .site_to_artifacts(&sites[1], &wanted)
+            .is_empty());
     }
 
     #[test]

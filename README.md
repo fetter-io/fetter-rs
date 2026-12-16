@@ -26,7 +26,7 @@ Additionally, `fetter` can configure a Python virtual environment to validate pa
 * ⚙️ CI Integration: Validate and audit with `pre-commit` [hooks](#Using-fetter-with-pre-commit).
 * 🚀 Fast: Multi-threaded Rust implementation.
 * 🪢 Bound Requirements: Derive an allow list from observed system packages.
-* 🧹 Search and Purge: Find packages and their installed files across environments, and remove Python packages.
+* 🧹 Search and Purge: Find packages and their installed files across environments, and remove them, in every ecosystem that installs files.
 * 🧩 Flexible Output: Display results in terminal or export to delimited files; JSON output carries a package URL (purl) for every package.
 * 📦 SBOMs: Export a scan of every ecosystem as a CycloneDX SBOM; audit or validate against a CycloneDX or SPDX SBOM, or a list of purls with optional VERS version ranges.
 
@@ -607,7 +607,7 @@ repos:
 
 ### Command: `fetter unpack-count`
 
-- Description: Count all installed package artifacts: the files of Python packages (from `RECORD`), npm package directories, installed Ruby gems (their directories, built extensions, spec, and cached `.gem`), installed Composer package directories, VS Code extension directories, and `cargo install`ed binaries. Packages known only from lock files or workflows have no installed artifacts; their number is noted on stderr.
+- Description: Count all installed package artifacts (see the table below). Packages known only from lock files or workflows have no installed artifacts; their number is noted on stderr.
 - Options
   - `--pattern, -p <STRING>`: Specify a glob-like pattern to select packages (default: `*`).
   - `--case`: Enable case-sensitive pattern matching.
@@ -630,21 +630,52 @@ repos:
     - `--output, -o <FILE>`: Specify the output file.
     - `--delimiter, -d <char>`: Set the delimiter for the file (default: `,`).
 
+Installed artifacts, as listed by `unpack-*` and removed by `purge-*`:
+
+| Ecosystem | Artifacts | After a purge |
+|---|---|---|
+| `python` | The files in the package's `RECORD` | |
+| `npm` | The package directory under `node_modules` (a purge also removes its nested `node_modules`, which hold dependencies only it uses) | `package-lock.json` still lists it: `npm install` restores it, `npm uninstall` updates the records |
+| `vscode` | The extension directory | `extensions.json` still lists it |
+| `cargo` | `cargo install`ed binaries; files a project's build wrote to `target/*/deps` | `cargo install --list` still lists it (`cargo install --force` reinstalls) |
+| `ruby` | The gem's directory, built extensions, spec, and cached `.gem` | bin wrappers remain |
+| `php` | The installed package directory under `vendor` | `installed.json` and the autoloader still name it: `composer install` restores it |
+| `nuget` | The package directory in the global packages folder (shared by all projects), or in a legacy `packages` folder | `dotnet restore` downloads it again |
+| `pub` | The package directory in the pub cache (shared by all projects) | `dart pub get` downloads it again |
+| `hex` | The dependency directory under `deps` | `mix deps.get` fetches it again |
+| `swift` | The dependency checkout under `.build/checkouts` (or Xcode's `SourcePackages/checkouts`) | `swift package resolve` checks it out again |
+| `go` | The module version's directory and downloaded files in the module cache (shared by all modules; read-only, as Go writes it) | `go mod download` downloads it again; binaries built with it are unchanged |
+| `firefox` | The add-on's `.xpi` (or directory) | Firefox drops missing add-ons at its next start. An add-on loaded from a directory outside the profile (a development add-on) is never purged |
+| `chromium` | The extension's version directory | Chromium may restore store and policy-installed extensions; remove them in `chrome://extensions` or block them by policy for a lasting removal. An unpacked extension (its directory is the developer's source) is never purged |
+
+GitHub Actions and pre-commit hooks have no installed artifacts.
+
+`purge-*` removes files only; package managers' records are left as they are, as noted above, and printed after a purge. Paths listed from several sites (shared caches) are removed once; symlinks are removed, not followed.
+
 ### Command: `fetter purge-pattern`
 
-- Description: Purge packages that match a specific pattern. Only Python packages are removed.
+- Description: Remove the installed files of packages that match a pattern, in the ecosystems given with `-E`. Without `-E`, only Python packages are removed, with a warning: from 6.0, `-E` will be required.
 - Options
-  - `--pattern, -p <STRING>`: Specify a glob-like pattern to select packages (default: `*`).
+  - `--pattern, -p <STRING>`: Specify a glob-like pattern to select packages (default: `*`), matched against `name-version`.
   - `--case`: Enable case-sensitive pattern matching.
+  - `--dry-run`: List the files that would be removed (as `unpack-files` does), and remove nothing.
+- Prints what was removed, skipped, or failed, and exits with an error if anything could not be removed.
+
+```
+fetter -E npm purge-pattern -p 'left-pad*' --dry-run
+fetter -E npm purge-pattern -p 'left-pad*'
+fetter -E go,cargo purge-invalid -b fetter.toml
+```
 
 ### Command: `fetter purge-invalid`
 
-- Description: Purge packages that are invalid based on dependency specification. Only Python packages are removed.
+- Description: Remove the installed files of packages that are invalid based on dependency specification, in the ecosystems given with `-E` (Python only without `-E`, as for `purge-pattern`).
 - Options
   - `--bound, -b <FILE>`: Path or URL to the file containing bound requirements: a `fetter.toml`, or a requirements.txt, pyproject.toml or lock file created by `uv`, `poetry`, `pipenv`, or `pip-tools`.
   - `--bound-options <OPTIONS>`: Names of additional optional dependency groups.
   - `--subset`: Allow the observed packages to be a subset of the bound requirements.
   - `--superset`: Allow the observed packages to be a superset of the bound requirements.
+  - `--dry-run`: List the files that would be removed, and remove nothing.
 
 ### Command: `fetter python site-install`
 
@@ -704,6 +735,12 @@ fetter monitor-diff --period 600 --control stdin json   # driven by a supervisin
 ```
 
 ## What is New in Fetter
+
+### 5.5.0
+
+`purge-pattern` and `purge-invalid` remove packages in every ecosystem that installs files: npm, VS Code, Cargo, Ruby, PHP, NuGet, Pub, Hex, Swift, Go, Firefox and Chromium, as well as Python. Ecosystems other than Python must be named with `-E`; without `-E`, purge acts on Python only, as before, and warns that `-E` will be required in 6.0. Both commands take `--dry-run`, and report what was removed, skipped or failed (exiting with an error on a failure). Package managers' records are left as they are, and a note says how to resync them. Unpacked Chromium extensions and development Firefox add-ons are listed but never purged.
+
+`unpack-count` and `unpack-files` list Swift dependency checkouts and Go module cache entries.
 
 ### 5.4.0
 

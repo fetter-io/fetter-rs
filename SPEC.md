@@ -11,13 +11,13 @@ Status: **draft**. This is the working spec for the v5 major release. It is mean
 
 ## Picking this up
 
-*Last updated 2026-11-30, after milestones 28–30 (NuGet, Pub, Hex).*
+*Last updated 2026-12-16, after milestone 31 (purge in every ecosystem).*
 
 ### Where we are
 
-- **Branch** `207/polye`. **All milestones (1–27) are done** (§7); milestones 15–17 added Go, Ruby and PHP; milestone 18 resolves GHA SHA pins in `audit`; milestone 19 added pre-commit and milestone 20 Swift, for ten ecosystems; milestone 21 added package URLs (purl) and SBOM input, milestone 22 VERS version ranges, milestone 23 CycloneDX export, milestone 24 pre-commit `additional_dependencies`, milestone 25 browser extensions (`chromium`, `firefox`), for twelve ecosystems, and milestone 26 a versioned, forward-compatible `monitor-scan` payload that still reads fetter 3–4 posts, and milestone 27 `monitor-diff` (local change monitoring against a baseline). Milestones 28–30 (2026-11-30, for 5.4.0) added NuGet, Pub and Hex, for fifteen ecosystems. The version is 5.0.0 and the README documents v5. What remains is the release itself, which the maintainer does (see Next), plus the follow-ups in §9.
-- **Milestone 27 may not be committed yet**: check `git status` (new: `src/diff_report.rs`, `src/monitor_diff.rs`); milestones 1–26 are committed.
-- **Health**: `cargo fmt --check` and `cargo clippy --all-targets` are clean; `cargo test` reports 552 passed and 6 ignored. The ignored tests hit live services:
+- **Branch** `207/polye`. **All milestones (1–31) are done** (§7); milestones 15–17 added Go, Ruby and PHP; milestone 18 resolves GHA SHA pins in `audit`; milestone 19 added pre-commit and milestone 20 Swift, for ten ecosystems; milestone 21 added package URLs (purl) and SBOM input, milestone 22 VERS version ranges, milestone 23 CycloneDX export, milestone 24 pre-commit `additional_dependencies`, milestone 25 browser extensions (`chromium`, `firefox`), for twelve ecosystems, and milestone 26 a versioned, forward-compatible `monitor-scan` payload that still reads fetter 3–4 posts, and milestone 27 `monitor-diff` (local change monitoring against a baseline). Milestones 28–30 (2026-11-30, for 5.4.0) added NuGet, Pub and Hex, for fifteen ecosystems. The version is 5.0.0 and the README documents v5. What remains is the release itself, which the maintainer does (see Next), plus the follow-ups in §9.
+- **Milestone 31 (purge in every ecosystem) may not be committed yet**: check `git status`; earlier milestones are committed and released (5.4.x).
+- **Health**: `cargo fmt --check` and `cargo clippy --all-targets` are clean; `cargo test` reports 609 passed and 6 ignored. The ignored tests hit live services:
   - `test_osv_ecosystem_names_live`
   - `test_osv_pagination_live` (≈80s)
   - `test_query_pypi_project_live`
@@ -28,7 +28,7 @@ Status: **draft**. This is the working spec for the v5 major release. It is mean
   Run them with `cargo test <name> -- --ignored`. `tests/windows_session.rs` runs only on Windows and has not been run since milestone 4 changed `count` output and `--origin`. It was updated by hand; verify it in CI.
 - **Implemented scanners**: all of them: `src/eco/{python,npm,cargo,gha,vscode,go,ruby,php,precommit,swift,chromium,firefox,nuget,dart,hex}.rs` (Pub's module is `dart`, as `pub` is a Rust keyword). The "not yet supported" warning in `cli::resolve_ecosystems` is now unreachable; keep it for future ecosystems.
 - **Python-only isolation in shared commands** (remove as each generalizes):
-  - `purge-*` → `scan_fs::supports_purge` (Python only, by choice; see §9). `unpack-*` is general.
+  - None remain: `purge-*` covers every ecosystem with artifacts since milestone 31 (other ecosystems than Python only with `-E`, by `cli::resolve_ecosystems`).
 
 ### Code map
 
@@ -42,7 +42,7 @@ Status: **draft**. This is the working spec for the v5 major release. It is mean
 | YAML parsing (into `serde_json::Value`) | `serde_saphyr::from_str`; see `eco/npm.rs`, `lock_file.rs` |
 | Table rendering, column fitting | `src/table.rs` (`optimize_widths_for` is the testable core) |
 | Allow list (`fetter.toml` parse/derive/write, `ReqEntry` matching) | `src/allow_list.rs`; validation of non-Python sections in `ValidationReport::records_from_section`; entry point `ScanFS::to_allow_list_validation` |
-| Artifacts (`unpack-*`, `purge-*`): `Artifacts`, `EcosystemScanner::site_to_artifacts` | `src/eco/mod.rs` (`Artifacts::from_dirs`); per-ecosystem in `eco/{python,npm,vscode,cargo}.rs`; report and removal in `src/unpack_report.rs` |
+| Artifacts (`unpack-*`, `purge-*`): `Artifacts` (with `keep`), `EcosystemScanner::site_to_artifacts`, `artifact_site_kinds` | `src/eco/mod.rs` (`Artifacts::from_dirs`); per-ecosystem in every `eco/*.rs` except `gha` and `precommit`; report, removal and `PurgeReport` in `src/unpack_report.rs`; `cli::purge` (dry run, notes) |
 | Hooks (`inspect`): `Hook`, `EcosystemScanner::site_to_hooks` | `src/eco/mod.rs`; per-ecosystem in `eco/{python,npm,vscode}.rs`; report in `src/inspect_report.rs` |
 | Single filesystem walk (parallel; prune / skip_children / excludes) | `src/walk.rs` |
 | `ScanFS`: assembly (`from_parts`, the only constructor path), serialization, cache, report entry points | `src/scan_fs.rs` |
@@ -732,6 +732,16 @@ Each milestone leaves `cargo test` green and lists the main files it touches.
     - Not done: a custom `deps_path`; compile-time code as hooks.
     - **Shared (28–30)**: `Ecosystem::ALL` is 15 (the scan cache hash and the `schema1.json` config list changed; `test_forward_compatible_a` now uses `maven` as its unknown ecosystem). `derive`, `validate`, purls (`pkg:nuget`, `pkg:pub`, `pkg:hex`) and VERS (`vers:nuget`, `vers:pub`, `vers:hex`) work for all three; on the samples, an allow list derived with each anchor validates cleanly, and a changed entry in each of `[nuget]` and `[hex]` is reported.
 
+31. [x] **Purge in every ecosystem** (at the user's request; §9's deferred `purge-*`). Done 2026-12-16.
+    - **Selection**: `purge-*` acts only on ecosystems named with `-E`; without `-E`, Python, with a warning that `-E` will be required in 6.0 (`cli::resolve_ecosystems`). `scan_fs::supports_purge` is gone; `purge_pattern_targets` / `purge_invalid_targets` give each package with its artifact sites.
+    - **Artifact sites**: `EcosystemScanner::artifact_site_kinds` (default `Installed`; Go `Manifest`, as its modules are found through `go.mod`), used by purge and by `unpack-*`'s count of packages without artifacts (`unpack_report::is_artifact_site`).
+    - **New artifacts**: Swift, each `sourceControlCheckout`/`checkout` dependency's `checkouts/<subpath>` beside `workspace-state.json` (a subpath with a separator or `..` is ignored); Go, `<mod cache>/<escaped module>@<escaped version>` and `cache/download/<module>/@v/<version>.{zip,ziphash,mod,info}` (`escape_path`, as Go's `module.EscapePath`; the current user's cache).
+    - **Kept artifacts**: `Artifacts::keep` is a reason purge skips them while `unpack-*` lists them: Chromium extensions loaded from source (location unpacked or command line, or a directory outside the profile) and Firefox directory add-ons outside the profile.
+    - **Removal** (`unpack_report::purge_records`): paths deduplicated across records (shared caches), only outermost directories removed, files below a removed directory not removed one by one (npm and VS Code no longer delete thousands of files first), a path already gone counts as removed, and on `PermissionDenied` the tree is made writable (Unix `u+w`; Windows read-only flag) and retried once (Go's read-only cache). Symlinks are removed, not followed. Results per (package, site): `Removed`, `Skipped(reason)`, `Failed(errors)`.
+    - **CLI**: `--dry-run` prints the `unpack-files` table and the skips; a run prints a `PurgeReport` table, a note per ecosystem removed from on its stale records and how to resync (`cli::purge_note`; Chromium's that the browser may restore), and totals; any failure is an error (non-zero exit). Records are left stale (the user's choice).
+    - **Verified**: 9 new tests (removal: shared paths, nested dirs, kept, gone and missing files, a symlink to outside data surviving, a read-only tree, a failure; Swift and Go artifacts; Go escaping; Chromium and Firefox keep reasons; CLI selection and `--dry-run` parsing). A scratch tree (venv, npm with a nested dependency, `.crates2.json`, Swift `.build`, a read-only Go module cache via `GOMODCACHE`): dry runs removed nothing; real runs removed each package (Go after the permission retry; npm's nested dependency with it); `purge-pattern` without `-E` removed only Python and warned; `-E npm purge-invalid` with a `fetter.toml` removed only the violating package.
+    - **Not done**: pre-commit (its cache maps repositories to directories in a SQLite `db.db`); Swift registry downloads; another user's Go module cache under `--all-users`.
+
 ## 8. Testing strategy
 
 - Fixtures, as practiced: inline string constants in each scanner's test module (e.g. `LOCK_V4`, `CRATES2` in `eco/cargo.rs`), written to `tempfile` dirs when a test needs files on disk. This keeps a fixture next to the parser it exercises. Use `tests/fixtures/<eco>/` only for large real-world samples.
@@ -751,11 +761,13 @@ Each milestone leaves `cargo test` green and lists the main files it touches.
 - Should `--root` include `/` under `--all-users`, or stay with home dirs only?
 - Packages with a `direct_url` (Python VCS/local installs; Cargo git and alternative-registry crates) are queried in OSV by name, as if from the public registry. For forks or private crates that share a public name, this can produce false positives. Should they go in `unaudited` instead? Today's behavior favors not missing advisories.
 - GHA allow-list semantics: should `"v4"` in a bound also allow `@v4.x.y` refs, or SHA pins whose comment is in v4? Today matching is exact as written.
-- `purge-*` for npm, VS Code and Cargo (deferred from milestone 13). The user considers removing packages behind a package manager's back a feature, not a defect. Questions to settle then: whether stale lockfile, `extensions.json` and `.crates2.json` entries are acceptable or should be edited too, and whether an npm package found at several depths is purged everywhere.
+- pre-commit artifacts for `unpack-*`/`purge-*`: `~/.cache/pre-commit` holds a clone per repository and rev, mapped in a SQLite `db.db` (no SQLite dependency yet).
 - Package display is `name-version`, which reads ambiguously for Go modules whose path ends in a major-version suffix (`github.com/aws/aws-sdk-go-v2-v1.30.0`). JSON output has separate fields. Consider `name@version` for display (npm already uses `@` for scopes, so this needs care).
 - npm packages vendored inside a package subdirectory (e.g. `pkg/sdk/x/node_modules/y`) are not reported by the scan; only `node_modules` directly under a site or package root is walked. Two such packages exist here.
 
 ## 10. Decision log
+
+- 2026-12-16: `purge-*` covers every ecosystem with installed artifacts (milestone 31). Other ecosystems than Python must be named with `-E`; without it purge stays Python-only and warns, and `-E` becomes required in 6.0. Package managers' records are left stale (purging behind a manager's back is a feature), with a note on resyncing. Chromium store extensions are purged despite the browser possibly restoring them; unpacked ones (the developer's source) never are. `--dry-run` and a result summary instead of a prompt.
 
 - 2026-11-20 (5.2.2): `AllowList::from_text` reports invalid TOML as such ("Invalid TOML: TOML parse error at line N …") when the text looks like TOML: it does not start with `{` (a JSON lock) and some line starts with `[`, which no requirements line does. Before, any TOML parse failure fell through to `LockFile`, whose error pointed at the first table header ("expected identifier" at `[python]`), so fetter-orb showed a misleading message for a fetter.toml with one malformed line. Found while testing fetter-orb.
 - 2026-11-20 (5.2.1): `monitor-scan` reports failed posts. A non-2xx response, a failure to connect, a failed scan, or a payload that cannot be serialized is an `Err` from `monitor_scan`: run once, it is the command's error (exit 1, with the server's response text, trimmed to 500 characters); run periodically, it is printed to stderr and the loop continues. Previously all were logged only with `--log`, and the CLI discarded the result, so a post refused by fetter-orb (e.g. over its ping limit) looked like success. `UreqClient` gains `post_status`, returning the status and body of any response (`UreqClientLive` sets `http_status_as_error(false)`); its default calls `post`, so other clients are unchanged. A refused or failed post clears the previous scan, so the next post is a full scan rather than "unchanged". Found while testing fetter-orb.

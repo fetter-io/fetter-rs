@@ -9,6 +9,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
+use crate::eco::Artifacts;
 use crate::eco::Detect;
 use crate::eco::DirItem;
 use crate::eco::EcosystemScanner;
@@ -48,6 +49,56 @@ fn mod_cache() -> Option<&'static Path> {
             gopath.map(|g| g.join("pkg").join("mod"))
         })
         .as_deref()
+}
+
+/// A module path or version as stored in the module cache: each uppercase letter becomes `!` and its lowercase (Go's `module.EscapePath`), so the cache works on case-insensitive filesystems.
+fn escape_path(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c.is_ascii_uppercase() {
+            out.push('!');
+            out.push(c.to_ascii_lowercase());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// A module version's files in the module cache `cache`: its extracted source directory (`<module>@<version>`) and its downloaded files (`cache/download/<module>/@v/<version>.{zip,ziphash,mod,info}`), those that exist.
+fn cache_artifacts(cache: &Path, package: &Package) -> Option<Artifacts> {
+    let (module, version) = (
+        escape_path(&package.name),
+        escape_path(&package.version.to_string()),
+    );
+    // a path that could leave the cache is not a module path
+    if module
+        .split('/')
+        .any(|c| c.is_empty() || c == "." || c == "..")
+        || version.contains(['/', '\\'])
+    {
+        return None;
+    }
+    let src = cache.join(format!("{module}@{version}"));
+    let dl = cache
+        .join("cache")
+        .join("download")
+        .join(&module)
+        .join("@v");
+    let files: Vec<(PathBuf, bool)> = ["zip", "ziphash", "mod", "info"]
+        .iter()
+        .map(|ext| dl.join(format!("{version}.{ext}")))
+        .filter(|f| f.is_file())
+        .map(|f| (f, true))
+        .collect();
+    let mut a = if src.is_dir() {
+        Artifacts::from_dirs(vec![src], &[])
+    } else {
+        Artifacts::default()
+    };
+    a.files.extend(files);
+    a.files.sort();
+    (!a.files.is_empty() || !a.dirs.is_empty()).then_some(a)
 }
 
 /// True if `dir` is the module cache, or is laid out as one: a `pkg/mod` directory with a `cache` subdirectory. The layout test handles other users' caches (with `--all-users`).
@@ -360,6 +411,39 @@ impl EcosystemScanner for GoScanner {
             .map(|c| packages_from_go_mod(&c))
             .unwrap_or_default()
     }
+
+    /// Modules are installed in the module cache, found through the `go.mod` that requires them.
+    fn artifact_site_kinds(&self) -> &'static [SiteKind] {
+        &[SiteKind::Manifest]
+    }
+
+    /// Each required module version's files in this user's module cache (shared by every module on the system). Read-only, as Go writes it; `purge-*` makes it writable to remove it.
+    fn site_to_artifacts(
+        &self,
+        site: &Site,
+        wanted: &HashSet<&Package>,
+    ) -> Vec<(Package, Artifacts)> {
+        let Some(cache) = mod_cache() else {
+            return Vec::new();
+        };
+        site_artifacts(cache, site, wanted)
+    }
+}
+
+fn site_artifacts(
+    cache: &Path,
+    site: &Site,
+    wanted: &HashSet<&Package>,
+) -> Vec<(Package, Artifacts)> {
+    if site.kind != SiteKind::Manifest {
+        return Vec::new();
+    }
+    GoScanner
+        .site_to_packages(site)
+        .into_iter()
+        .filter(|p| wanted.contains(p))
+        .filter_map(|p| cache_artifacts(cache, &p).map(|a| (p, a)))
+        .collect()
 }
 
 //------------------------------------------------------------------------------
@@ -547,6 +631,60 @@ tool (
         fs::create_dir(&empty).unwrap();
         let d = GoScanner.detect(&empty, &items_of(&empty));
         assert!(d.origins.is_empty() && d.skip_children.is_empty());
+    }
+
+    #[test]
+    fn test_escape_path_a() {
+        assert_eq!(
+            escape_path("github.com/BurntSushi/toml"),
+            "github.com/!burnt!sushi/toml"
+        );
+        assert_eq!(escape_path("golang.org/x/net"), "golang.org/x/net");
+        assert_eq!(escape_path("v1.2.3-RC1"), "v1.2.3-!r!c1");
+    }
+
+    #[test]
+    fn test_site_artifacts_a() {
+        let dir = tempdir().unwrap();
+        let cache = dir.path().join("pkg/mod");
+        let proj = dir.path().join("proj");
+        fs::create_dir_all(&proj).unwrap();
+        fs::write(
+            proj.join(GO_MOD),
+            "module example.com/app\n\ngo 1.22\n\nrequire (\n\tgithub.com/BurntSushi/toml v1.3.2\n\tgolang.org/x/net v0.20.0\n)\n",
+        )
+        .unwrap();
+        // toml is extracted and downloaded; net is not in the cache
+        let src = cache.join("github.com/!burnt!sushi/toml@v1.3.2");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("decode.go"), "").unwrap();
+        let dl = cache.join("cache/download/github.com/!burnt!sushi/toml/@v");
+        fs::create_dir_all(&dl).unwrap();
+        fs::write(dl.join("v1.3.2.zip"), "").unwrap();
+        fs::write(dl.join("v1.3.2.mod"), "").unwrap();
+        fs::write(dl.join("v1.2.0.zip"), "").unwrap();
+
+        let site = Site::new(
+            Ecosystem::Go,
+            SiteKind::Manifest,
+            PathShared::from(proj.join(GO_MOD)),
+        );
+        let pkgs = GoScanner.site_to_packages(&site);
+        let wanted: HashSet<&Package> = pkgs.iter().collect();
+        let arts = site_artifacts(&cache, &site, &wanted);
+        assert_eq!(arts.len(), 1);
+        let (p, a) = &arts[0];
+        assert_eq!(p.name, "github.com/BurntSushi/toml");
+        assert_eq!(a.dirs, vec![src.clone()]);
+        let files: Vec<&PathBuf> = a.files.iter().map(|(f, _)| f).collect();
+        assert_eq!(
+            files,
+            vec![
+                &dl.join("v1.3.2.mod"),
+                &dl.join("v1.3.2.zip"),
+                &src.join("decode.go")
+            ]
+        );
     }
 
     #[test]
