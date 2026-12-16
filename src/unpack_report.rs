@@ -853,23 +853,40 @@ mod tests {
 
     #[test]
     fn test_purge_records_failure_a() {
-        // a directory that cannot be removed: a path below a file
         let dir = tempdir().unwrap();
-        let file = dir.path().join("f");
-        write(&file, "");
-        let below = file.join("x");
+        // a directory that cannot be removed. Unix: a path below a file (not a directory, while
+        // Windows reports it not found, which counts as removed). Windows: a directory holding a
+        // file open without delete sharing.
+        #[cfg(unix)]
+        let target = {
+            let file = dir.path().join("f");
+            write(&file, "");
+            file.join("x")
+        };
+        #[cfg(windows)]
+        let (target, _held) = {
+            use std::os::windows::fs::OpenOptionsExt;
+            let d = dir.path().join("busy");
+            write(&d.join("open.txt"), "");
+            let held = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(d.join("open.txt"))
+                .unwrap();
+            (d, held)
+        };
         let records = vec![(
             pkg("x"),
             npm_site(dir.path()),
             Artifacts {
                 files: Vec::new(),
-                dirs: vec![below.clone()],
+                dirs: vec![target.clone()],
                 keep: None,
             },
         )];
         let results = purge_records(&records, FlagLog(false));
         match &results[0] {
-            PurgeResult::Failed(errors) => assert_eq!(errors[0].0, below),
+            PurgeResult::Failed(errors) => assert_eq!(errors[0].0, target),
             r => panic!("not failed: {r:?}"),
         }
     }
