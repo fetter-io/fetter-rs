@@ -103,6 +103,10 @@ const WIN_ROAMING_BROWSERS: [&str; 2] = [
     "Opera Software/Opera GX Stable",
 ];
 
+/// Why `purge-*` keeps an unpacked extension.
+const UNPACKED_SOURCE: &str =
+    "unpacked extension: its directory is the developer's source";
+
 /// Extension install locations (Chromium's `ManifestLocation`).
 const LOC_INTERNAL: i64 = 1;
 const LOC_UNPACKED: i64 = 4;
@@ -506,25 +510,32 @@ impl EcosystemScanner for ChromiumScanner {
             .collect()
     }
 
-    /// Each extension's version directory (for an unpacked extension, its source directory).
+    /// Each extension's version directory (for an unpacked extension, its source directory, which `purge-*` keeps).
     fn site_to_artifacts(
         &self,
         site: &Site,
         wanted: &HashSet<&Package>,
     ) -> Vec<(Package, Artifacts)> {
-        let mut found: HashMap<Package, Vec<PathBuf>> = HashMap::new();
+        let mut found: HashMap<Package, (Vec<PathBuf>, bool)> = HashMap::new();
         for i in installed(site.as_path()) {
             if let (Some(p), Some(d)) = (i.package(), i.dir.clone()) {
                 if wanted.contains(&p) {
-                    found.entry(p).or_default().push(d);
+                    // loaded from its source directory (developer mode or --load-extension)
+                    let source =
+                        matches!(i.location(), Some(LOC_UNPACKED | LOC_COMMAND_LINE))
+                            || !d.starts_with(site.as_path());
+                    let e = found.entry(p).or_default();
+                    e.0.push(d);
+                    e.1 |= source;
                 }
             }
         }
         found
             .into_iter()
-            .map(|(p, mut dirs)| {
+            .map(|(p, (mut dirs, source))| {
                 dirs.sort();
-                (p, Artifacts::from_dirs(dirs, &[]))
+                let a = Artifacts::from_dirs(dirs, &[]);
+                (p, if source { a.kept(UNPACKED_SOURCE) } else { a })
             })
             .collect()
     }
@@ -721,5 +732,9 @@ mod tests {
         let store = arts.iter().find(|(p, _)| p.name == WEBSTORE).unwrap();
         assert!(store.1.dirs[0].ends_with("1.62.0_0"));
         assert_eq!(store.1.files.len(), 2);
+        assert_eq!(store.1.keep, None);
+        // purge never removes an unpacked extension's source directory
+        let unpacked = arts.iter().find(|(p, _)| p.name == UNPACKED).unwrap();
+        assert_eq!(unpacked.1.keep, Some(UNPACKED_SOURCE));
     }
 }

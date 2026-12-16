@@ -704,6 +704,7 @@ impl EcosystemScanner for CargoScanner {
                         Artifacts {
                             files,
                             dirs: Vec::new(),
+                            keep: None,
                         },
                     )
                 })
@@ -736,6 +737,7 @@ impl EcosystemScanner for CargoScanner {
                     Artifacts {
                         files,
                         dirs: Vec::new(),
+                        keep: None,
                     },
                 )
             })

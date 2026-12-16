@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::collections::HashSet;
 use std::process;
 
@@ -32,10 +33,13 @@ use crate::monitor_diff::monitor_diff_save;
 use crate::monitor_diff::DiffBound;
 use crate::monitor_diff::DiffOptions;
 use crate::monitor_diff::DiffOutput;
+use crate::origin_site::Site;
+use crate::package::Package;
 use crate::scan_fs::ScanFS;
 use crate::spin::print_banner;
 use crate::spin::spin;
 use crate::table::Tableable;
+use crate::unpack_report::PurgeReport;
 use crate::unpack_report::UnpackReport;
 use crate::ureq_client::UreqClient;
 use crate::util::get_writer;
@@ -368,7 +372,7 @@ enum Commands {
         #[command(subcommand)]
         subcommands: Option<UnpackFilesSubcommand>,
     },
-    /// Purge packages that match a search pattern (Python packages only, for now).
+    /// Remove the installed files of packages that match a search pattern, in the ecosystems given with -E (Python if none is given).
     PurgePattern {
         /// Provide a glob-like pattern to select packages.
         #[arg(short, long, default_value = "*")]
@@ -377,8 +381,12 @@ enum Commands {
         /// Enable case-sensitive pattern matching.
         #[arg(long)]
         case: bool,
+
+        /// Show the files that would be removed, without removing anything.
+        #[arg(long)]
+        dry_run: bool,
     },
-    /// Purge packages that are invalid based on dependency specification (Python packages only, for now).
+    /// Remove the installed files of packages that are invalid based on dependency specification, in the ecosystems given with -E (Python if none is given).
     PurgeInvalid {
         /// File path or URL from which to read bound requirements.
         #[arg(short, long, value_name = "FILE")]
@@ -395,6 +403,10 @@ enum Commands {
         /// If the superset flag is set, the observed packages can be a superset of the bound requirements.
         #[arg(long)]
         superset: bool,
+
+        /// Show the files that would be removed, without removing anything.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Commands that apply only to Python environments.
     Python {
@@ -837,6 +849,71 @@ fn report_without_artifacts(ur: &UnpackReport) {
     }
 }
 
+/// After `purge-*` removes packages of an ecosystem, how its package manager's records (left as they were) can be brought back in line.
+fn purge_note(ecosystem: Ecosystem) -> Option<&'static str> {
+    Some(match ecosystem {
+        Ecosystem::Npm => "package-lock.json and node_modules/.package-lock.json still list them; `npm install` restores them, `npm uninstall <name>` updates the records",
+        Ecosystem::VsCode => "extensions.json still lists them; uninstall or reinstall them in the editor to update it",
+        Ecosystem::Cargo => "`cargo install --list` still lists removed binaries (`cargo install --force <crate>` reinstalls); projects rebuild removed target files",
+        Ecosystem::Ruby => "bin wrappers remain; `bundle install` or `gem install` reinstalls",
+        Ecosystem::Php => "vendor/composer/installed.json and the autoloader still name them; `composer install` restores them, `composer remove <name>` updates the records",
+        Ecosystem::NuGet => "removed from the global packages folder, shared by all projects; `dotnet restore` downloads them again",
+        Ecosystem::Pub => "removed from the pub cache, shared by all projects; `dart pub get` downloads them again",
+        Ecosystem::Hex => "`mix deps.get` fetches them again",
+        Ecosystem::Swift => "`swift package resolve` checks them out again",
+        Ecosystem::Go => "removed from the module cache, shared by all modules; `go mod download` downloads them again; binaries built with them are unchanged",
+        Ecosystem::Firefox => "Firefox drops add-ons whose files are missing at its next start",
+        Ecosystem::Chromium => "Chromium may restore store and policy-installed extensions (it repairs extensions it finds corrupted); remove them in chrome://extensions, or block them by enterprise policy, for a lasting removal",
+        _ => return None,
+    })
+}
+
+/// Purge, or with `dry_run` show what would be purged: the installed files of each package at each of its artifact sites.
+fn purge(
+    targets: &HashMap<Package, Vec<Site>>,
+    dry_run: bool,
+    stderr: bool,
+    log: FlagLog,
+) -> ResultDynError<()> {
+    if dry_run {
+        let ur = UnpackReport::from_package_to_sites(false, targets);
+        report_without_artifacts(&ur);
+        let _ = ur.to_writer(stderr);
+        for (p, site, reason) in ur.kept() {
+            eprintln!("fetter: {p} at {site} would be skipped: {reason}");
+        }
+        return Ok(());
+    }
+    let pr = PurgeReport::from_package_to_sites(targets, log);
+    if targets.is_empty() {
+        eprintln!("fetter: no packages matched (patterns match `name-version`, e.g. `left-pad*`)");
+    }
+    if !pr.without_artifacts.is_empty() {
+        let total: usize = pr.without_artifacts.iter().map(|(_, n)| n).sum();
+        eprintln!(
+            "fetter: {total} selected package(s) have no installed artifacts to remove"
+        );
+    }
+    let _ = pr.to_writer(stderr);
+    for e in pr.removed_ecosystems() {
+        if let Some(note) = purge_note(e) {
+            eprintln!("fetter: {e}: {note}");
+        }
+    }
+    eprintln!(
+        "fetter: purge: {} removed, {} skipped, {} failed",
+        pr.removed(),
+        pr.skipped(),
+        pr.failed()
+    );
+    if pr.failed() > 0 {
+        return Err(
+            format!("{} package(s) could not be fully removed", pr.failed()).into(),
+        );
+    }
+    Ok(())
+}
+
 /// The Python section of an allow list (empty if there is none), for requirements output.
 fn python_requirements(al: &AllowList) -> ResultDynError<DepManifest> {
     match &al.python {
@@ -863,6 +940,13 @@ fn resolve_ecosystems(
             [e] => Ok(vec![*e]),
             _ => Err("`lookup-name` takes exactly one ecosystem (-E)".into()),
         };
+    }
+    // purge removes files, so it acts only on the ecosystems named; Python if none is (as before 5.5)
+    if let Some(Commands::PurgePattern { .. } | Commands::PurgeInvalid { .. }) = command {
+        if requested.is_empty() {
+            eprintln!("fetter: purge without -E acts on Python packages only; -E will be required in 6.0 (use `fetter -E python {}`)", command.map_or(String::new(), |c| c.to_string()));
+            return Ok(vec![Ecosystem::Python]);
+        }
     }
     if requested.is_empty() {
         return Ok(Ecosystem::ALL.to_vec());
@@ -1460,28 +1544,33 @@ where
                 }
             }
         }
-        Some(Commands::PurgePattern { pattern, case }) => {
+        Some(Commands::PurgePattern {
+            pattern,
+            case,
+            dry_run,
+        }) => {
             let sfs = get_sfs()?;
-            let _ = sfs.to_purge_pattern(pattern, !case, log);
+            let targets = sfs.purge_pattern_targets(pattern, !case);
+            purge(&targets, *dry_run, stderr, log)?;
         }
         Some(Commands::PurgeInvalid {
             bound,
             bound_options,
             subset,
             superset,
+            dry_run,
         }) => {
             let mut sfs = get_sfs()?;
             let al = AllowList::from_bound(bound, bound_options.as_ref(), log)?;
-            let permit_superset = *superset;
-            let permit_subset = *subset;
-            let _ = sfs.to_purge_invalid(
+            let targets = sfs.purge_invalid_targets(
                 &al,
                 ValidationFlags {
-                    permit_superset,
-                    permit_subset,
+                    permit_superset: *superset,
+                    permit_subset: *subset,
                 },
                 log,
             );
+            purge(&targets, *dry_run, stderr, log)?;
         }
         Some(Commands::Python { command }) => match command {
             PythonCommands::SiteInstall {
@@ -1812,6 +1901,30 @@ mod tests {
         assert!(
             resolve_ecosystems(&[Ecosystem::Cargo, Ecosystem::Npm], lookup.as_ref())
                 .is_err()
+        );
+        // purge: Python unless -E is given
+        let purge = parse(&["fetter", "purge-pattern", "-p", "x", "--dry-run"]).command;
+        assert!(matches!(
+            purge,
+            Some(Commands::PurgePattern { dry_run: true, .. })
+        ));
+        assert_eq!(
+            resolve_ecosystems(&[], purge.as_ref()).unwrap(),
+            vec![Ecosystem::Python]
+        );
+        assert_eq!(
+            resolve_ecosystems(&[Ecosystem::Npm, Ecosystem::Go], purge.as_ref()).unwrap(),
+            vec![Ecosystem::Npm, Ecosystem::Go]
+        );
+        let purge =
+            parse(&["fetter", "purge-invalid", "-b", "f.toml", "--dry-run"]).command;
+        assert!(matches!(
+            purge,
+            Some(Commands::PurgeInvalid { dry_run: true, .. })
+        ));
+        assert_eq!(
+            resolve_ecosystems(&[], purge.as_ref()).unwrap(),
+            vec![Ecosystem::Python]
         );
         // lookup-bound: like other commands (all by default)
         let bound = parse(&["fetter", "lookup-bound"]).command;

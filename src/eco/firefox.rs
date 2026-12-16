@@ -73,6 +73,10 @@ const BUILTIN_LOCATIONS: [&str; 4] = [
     "app-system-addons",
 ];
 
+/// Why `purge-*` keeps an add-on directory outside the profile.
+const DEV_ADDON: &str =
+    "development add-on outside the profile: its directory is the developer's source";
+
 //------------------------------------------------------------------------------
 fn profile_roots() -> Vec<PathBuf> {
     let d = DataDirs::current();
@@ -290,7 +294,7 @@ impl EcosystemScanner for FirefoxScanner {
         hooks
     }
 
-    /// Each add-on's installed file (`.xpi`) or directory, from its `path`.
+    /// Each add-on's installed file (`.xpi`) or directory, from its `path`. A directory outside the profile (a temporary or development add-on) is the developer's source, so `purge-*` keeps it.
     fn site_to_artifacts(
         &self,
         site: &Site,
@@ -308,17 +312,26 @@ impl EcosystemScanner for FirefoxScanner {
                 continue;
             }
             let arts = if path.is_dir() {
-                Artifacts::from_dirs(vec![path], &[])
+                let outside = !path.starts_with(site.as_path());
+                let a = Artifacts::from_dirs(vec![path], &[]);
+                // a temporary or development add-on loaded from its source directory
+                if outside {
+                    a.kept(DEV_ADDON)
+                } else {
+                    a
+                }
             } else {
                 let exists = path.is_file();
                 Artifacts {
                     files: vec![(path, exists)],
                     dirs: Vec::new(),
+                    keep: None,
                 }
             };
             let e = found.entry(p).or_default();
             e.files.extend(arts.files);
             e.dirs.extend(arts.dirs);
+            e.keep = e.keep.or(arts.keep);
         }
         found.into_iter().collect()
     }
@@ -440,5 +453,40 @@ mod tests {
         // only the Okta add-on records a path
         assert_eq!(arts.len(), 1);
         assert!(arts[0].1.files[0].1);
+        assert_eq!(arts[0].1.keep, None);
+    }
+
+    #[test]
+    fn test_artifacts_dev_addon_a() {
+        let dir = tempdir().unwrap();
+        let profile = dir.path().join("p.default");
+        let inside = profile.join("extensions/inside@x");
+        let outside = dir.path().join("src/dev-addon");
+        for d in [&inside, &outside] {
+            fs::create_dir_all(d).unwrap();
+            fs::write(d.join("manifest.json"), "{}").unwrap();
+        }
+        let addon = |id: &str, path: &Path| {
+            json!({"id": id, "version": "1.0", "type": "extension", "location": "app-profile",
+                   "path": path.to_string_lossy(), "defaultLocale": {"name": id}})
+        };
+        fs::write(
+            profile.join("extensions.json"),
+            json!({"addons": [addon("inside@x", &inside), addon("dev@x", &outside)]})
+                .to_string(),
+        )
+        .unwrap();
+        let site = Site::new(
+            Ecosystem::Firefox,
+            SiteKind::Installed,
+            PathShared::from(profile),
+        );
+        let pkgs = FirefoxScanner.site_to_packages(&site);
+        assert_eq!(pkgs.len(), 2);
+        let wanted: HashSet<&Package> = pkgs.iter().collect();
+        let arts = FirefoxScanner.site_to_artifacts(&site, &wanted);
+        let keep = |id: &str| arts.iter().find(|(p, _)| p.name == id).unwrap().1.keep;
+        assert_eq!(keep("inside@x"), None);
+        assert_eq!(keep("dev@x"), Some(DEV_ADDON));
     }
 }

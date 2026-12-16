@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::env;
 use std::fs::File;
-use std::io;
 use std::io::Read;
 use std::io::Write;
 use std::path::Path;
@@ -27,7 +26,6 @@ use crate::ecosystem::Ecosystem;
 use crate::env_marker::EnvMarkerState;
 use crate::origin_site::Origin;
 use crate::origin_site::Site;
-use crate::origin_site::SiteKind;
 use crate::package::Package;
 use crate::package_match::match_str;
 #[cfg(test)]
@@ -35,6 +33,7 @@ use crate::path_shared::PathShared;
 use crate::scan_report::ScanReport;
 use crate::site_customize::install_validation;
 use crate::site_customize::uninstall_validation;
+use crate::unpack_report::is_artifact_site;
 use crate::unpack_report::UnpackReport;
 use crate::ureq_client::UreqClient;
 use crate::util::hash_paths;
@@ -96,11 +95,6 @@ impl<'de> Deserialize<'de> for ScanFS {
             .map(|(sfs, _)| sfs)
             .map_err(serde::de::Error::custom)
     }
-}
-
-/// Return true if this package's installed artifacts may be removed by `purge-*`. Artifacts of all ecosystems can be read (`unpack-*`), but removal is Python-only for now.
-fn supports_purge(package: &Package) -> bool {
-    package.ecosystem == Ecosystem::Python
 }
 
 /// Collect packages from a Site, dispatching to its ecosystem's scanner; a `.pre-commit-config.yaml` read for another ecosystem gives its hooks' pinned `additional_dependencies`.
@@ -539,60 +533,51 @@ impl ScanFS {
         ScanReport::from_packages(&packages, &self.package_to_sites)
     }
 
-    pub(crate) fn to_purge_pattern(
+    /// The packages `purge-pattern` selects, each with the sites it would be removed from.
+    pub(crate) fn purge_pattern_targets(
         &self,
         pattern: &Option<String>,
         case_insensitive: bool,
-        log: FlagLog,
-    ) -> io::Result<()> {
-        let mut packages: Vec<Package> = match pattern {
+    ) -> HashMap<Package, Vec<Site>> {
+        let packages: Vec<Package> = match pattern {
             Some(p) => self.search_by_match(p, case_insensitive),
             None => self.package_to_sites.keys().cloned().collect(),
         };
-        packages.retain(supports_purge);
-        // packages.sort();
-        let package_to_sites = packages
-            .iter()
-            .map(|p| (p.clone(), self.installed_sites(p)))
-            .collect();
-
-        let sr = UnpackReport::from_package_to_sites(false, &package_to_sites);
-        sr.remove(log)
+        self.purge_targets(packages)
     }
 
-    /// The sites where a package is installed (not a lockfile or manifest that names it): the only sites `purge-*` removes from.
-    fn installed_sites(&self, package: &Package) -> Vec<Site> {
-        self.package_to_sites
-            .get(package)
-            .into_iter()
-            .flatten()
-            .filter(|s| s.kind == SiteKind::Installed)
-            .cloned()
-            .collect()
-    }
-
-    #[allow(clippy::wrong_self_convention)]
-    pub(crate) fn to_purge_invalid(
+    /// The packages `purge-invalid` selects (those failing validation against the allow list), each with the sites it would be removed from.
+    pub(crate) fn purge_invalid_targets(
         &mut self,
         al: &AllowList,
         vf: ValidationFlags,
         log: FlagLog,
-    ) -> io::Result<()> {
+    ) -> HashMap<Package, Vec<Site>> {
         let vr = self.to_allow_list_validation(al, vf, None, false, log);
         let packages: Vec<Package> = vr
             .records
             .iter()
             .filter_map(|r| r.package.as_ref().cloned())
-            .filter(supports_purge)
             .collect();
-        // packages.sort();
-        let package_to_sites = packages
-            .iter()
-            .map(|p| (p.clone(), self.installed_sites(p)))
-            .collect();
+        self.purge_targets(packages)
+    }
 
-        let sr = UnpackReport::from_package_to_sites(false, &package_to_sites);
-        sr.remove(log)
+    /// Each package with the sites where its ecosystem installs files (not lockfiles or manifests that only name it): the only sites `purge-*` removes from.
+    fn purge_targets(&self, packages: Vec<Package>) -> HashMap<Package, Vec<Site>> {
+        packages
+            .into_iter()
+            .map(|p| {
+                let sites = self
+                    .package_to_sites
+                    .get(&p)
+                    .into_iter()
+                    .flatten()
+                    .filter(|s| is_artifact_site(s))
+                    .cloned()
+                    .collect();
+                (p, sites)
+            })
+            .collect()
     }
 
     pub(crate) fn site_validate_install(
@@ -645,6 +630,7 @@ impl ScanFS {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::origin_site::SiteKind;
     use std::fs;
     use std::fs::File;
     use tempfile::tempdir;
